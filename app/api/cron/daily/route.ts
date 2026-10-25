@@ -1,16 +1,13 @@
-import {isCron} from '@/lib/admin';
-import {runDailyJob} from '@/lib/discovery';
-import {getMarketSnapshot,invalidateMarketCache} from '@/lib/market-provider';
-import {json} from '@/lib/http';
+import {getStore} from '@/lib/server/store';
+import {runDaily} from '@/lib/server/research';
+import {isCron,json} from '@/lib/server/http';
 export const dynamic='force-dynamic';
 export const maxDuration=300;
-/** Vercel Cron, once a day after NAVER publishes yesterday's numbers. */
+/** Vercel Cron, every morning: Claude researches the web, the server updates prices and listings. */
 export async function GET(request:Request){
  if(!isCron(request))return json({error:'unauthorized'},401);
- const log:string[]=[];
- try{log.push(...await runDailyJob());}catch(e){log.push(`수집 실패: ${(e as Error).message}`);}
- try{invalidateMarketCache();const s=await getMarketSnapshot();log.push(`시세 ${s.source} · ${s.dataDate??'실시간 샘플'} · ${s.items.length}개`);}
- catch(e){log.push(`시세 갱신 실패: ${(e as Error).message}`);}
- console.log('[daily]',log.join(' | '));
- return json({log});
+ if(!process.env.ANTHROPIC_API_KEY)return json({error:'ANTHROPIC_API_KEY가 없어요.'},503);
+ const force=new URL(request.url).searchParams.get('force')==='1';
+ try{const r=await runDaily(getStore(),{force});console.log('[daily]',r.log.join(' | '));return json(r);}
+ catch(e){console.error('[daily] failed',e);return json({error:(e as Error).message},500);}
 }

@@ -1,103 +1,299 @@
 'use client';
-import {useEffect,useState,useMemo} from 'react';
-import Link from 'next/link';
-import {PriceChart,Sparkline} from '@/components/market-charts';
-import {getGuestToken,loadGuestAccount} from '@/lib/guest-client';
-import {BarChart3,Wallet,History,Flame,Search,ArrowUpRight,ArrowDownRight,ChevronDown,ChevronRight,Info,RefreshCw,X,Check,Menu,TrendingUp,ChartNoAxesCombined,Sparkles,BookOpen} from 'lucide-react';
-import {rewardDay,INITIAL_CASH,hasMarketPrice,valuePortfolio,type Account,type MarketItem} from '@/lib/market';
-const fmt=(n:number|null)=>n===null?'—':Math.round(n).toLocaleString('ko-KR');
-const signed=(n:number|null)=>n===null?'데이터 부족':`${n>=0?'+':''}${n.toFixed(2)}%`;
-const tone=(n:number|null)=>n===null?'subtle':n>=0?'up':'down';
-const indexLabel=(n:number|null)=>n===null?'시세 데이터 없음':n.toFixed(2);
-const descending=(a:number|null,b:number|null)=>a===null?(b===null?0:1):b===null?-1:b-a;
-type View='market'|'assets'|'history'|'ranking';
-export default function Home(){
- const [items,setItems]=useState<MarketItem[]>([]),[selected,setSelected]=useState('lucky'),[view,setView]=useState<View>('market');
- const [account,setAccount]=useState<Account|null>(null),[accountError,setAccountError]=useState(''),[marketError,setMarketError]=useState('');
- const [query,setQuery]=useState(''),[filter,setFilter]=useState('전체'),[period,setPeriod]=useState(25),[side,setSide]=useState<'buy'|'sell'>('buy'),[qty,setQty]=useState('1');
- const [busy,setBusy]=useState(false),[toast,setToast]=useState(''),[orderError,setOrderError]=useState(''),[info,setInfo]=useState(false),[menu,setMenu]=useState(false),[confirm,setConfirm]=useState(false),[updated,setUpdated]=useState(0),[sort,setSort]=useState('default');
- const [source,setSource]=useState<'sample'|'naver'>('sample'),[dataDate,setDataDate]=useState('');
- const [memoryOnly,setMemoryOnly]=useState(false);
- const [discoveryQuery,setDiscoveryQuery]=useState(''),[discoveryItems,setDiscoveryItems]=useState<MarketItem[]|null>(null),[searchBusy,setSearchBusy]=useState(false),[searchError,setSearchError]=useState(''),[searchStatus,setSearchStatus]=useState('');
- const [listingInfo,setListingInfo]=useState<{status:string;name:string}|null>(null),[requestBusy,setRequestBusy]=useState(false);
- const [pendingId,setPendingId]=useState<string|null>(null);
- async function loadMarket(){try{const r=await fetch('/api/market');const data=await r.json() as {items:MarketItem[];updatedAt:number;source:'sample'|'naver';dataDate?:string;error?:string};if(!r.ok)throw Error(data.error??'시세를 불러오지 못했어요.');setItems(data.items);setSource(data.source);setDataDate(data.dataDate??'');setUpdated(data.updatedAt);setMarketError('');}catch(e){setMarketError((e as Error).message);}}
- async function loadAccount(){try{const data=await loadGuestAccount();setAccount(data.account);setMemoryOnly(data.memoryOnly);setAccountError('');}catch(e){setAccountError((e as Error).message);}}
- // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch + polling
- useEffect(()=>{loadMarket();loadAccount();const t=setInterval(loadMarket,15000);return()=>clearInterval(t);},[]);
- useEffect(()=>{if(!toast)return;const t=setTimeout(()=>setToast(''),4500);return()=>clearTimeout(t);},[toast]);
- useEffect(()=>{if(!info&&!confirm)return;const previous=document.activeElement as HTMLElement|null;const old=document.body.style.overflow;document.body.style.overflow='hidden';const handle=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!busy){setInfo(false);setConfirm(false);}if(e.key==='Tab'){const nodes=Array.from(document.querySelectorAll<HTMLElement>('[role=dialog] button:not(:disabled), [role=dialog] a, [role=dialog] input'));const first=nodes[0],last=nodes.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}};document.addEventListener('keydown',handle);return()=>{document.body.style.overflow=old;document.removeEventListener('keydown',handle);previous?.focus();};},[info,confirm,busy]);
- const current=items.find(m=>m.id===selected)??items[0];
- const holding=account?.holdings[current?.id??selected];
- const chartPeriod=source==='naver'?(period===25?7:period===73?14:30):period;
- const portfolio=account?valuePortfolio(account,marketError?[]:items):null;
- const total=portfolio?.total??null,earned=account?.searchRewards?.total??0,pnl=portfolio?.pnl??null;
- const canTrade=hasMarketPrice(current)&&!marketError;
- const quantity=Number(qty),cost=hasMarketPrice(current)?current.price*quantity:null,maxQty=!hasMarketPrice(current)?0:side==='buy'?Math.floor((account?.cash??0)/current.price):(holding?.quantity??0);
- const valid=!!account&&canTrade&&Number.isSafeInteger(quantity)&&quantity>0&&quantity<=maxQty;
- const filtered=useMemo(()=>items.filter(m=>(filter==='전체'||m.category===filter)&&(`${m.name} ${m.symbol} ${m.keywords.join(' ')}`).toLowerCase().includes(query.toLowerCase())).sort((a,b)=>sort==='up'?descending(a.change,b.change):sort==='price'?descending(a.price,b.price):0),[items,query,filter,sort]);
- const hottest=items.filter(m=>m.change!==null).sort((a,b)=>descending(a.change,b.change)).slice(0,3);
- function choose(id:string){setSelected(id);setQty('1');setOrderError('');setPendingId(null);setConfirm(false);}
- function navigate(next:View){setView(next);setMenu(false);}
- async function trade(){if(!valid||busy||searchBusy)return;setBusy(true);setOrderError('');const id=pendingId??crypto.randomUUID();setPendingId(id);
- try{const r=await fetch('/api/trade',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({guestToken:getGuestToken(),id,memeId:current.id,quantity,side,price:current.price})});const data=await r.json() as {account:Account;error?:string};if(!r.ok){if(r.status<500)setPendingId(null);throw Error(data.error);}setAccount(data.account);setToast(`${current.name} ${fmt(quantity)}개 ${side==='buy'?'매수':'매도'} 완료`);setConfirm(false);setPendingId(null);setQty('1');}
- catch(e){setOrderError((e as Error).message);loadMarket();loadAccount();}finally{setBusy(false);}}
- async function discover(text=discoveryQuery){
-  if(searchBusy||busy||!account)return;
-  if(!text.trim()){setSearchError('찾고 싶은 밈 이름을 입력해 주세요.');return;}
-  setDiscoveryQuery(text);setSearchBusy(true);setSearchError('');setSearchStatus('');
-  try{
-   const r=await fetch('/api/discover',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:text,guestToken:getGuestToken()})});
-   const data=await r.json() as {items:MarketItem[];account?:Account;amount:number;duplicate?:boolean;error?:string;listing?:{status:string;name:string}|null};
-   if(!r.ok)throw Error(data.error??'검색하지 못했어요.');
-   setDiscoveryItems(data.items);setListingInfo(data.listing??null);
-   if(data.account)setAccount(data.account);
-   if(data.items.length===1){choose(data.items[0].id);setSearchStatus(data.duplicate?'오늘 이미 보상받은 밈이에요. 내일 다시 찾아보세요.':`밈 발견! +${fmt(data.amount)} P가 자산에 들어왔어요.`);if(!data.duplicate)setToast(`검색 보상 +${fmt(data.amount)} P`);}
-   else if(data.items.length>1)setSearchStatus('밈을 하나 골라 발견 보상을 받아보세요.');
-  }catch(e){setSearchError((e as Error).message);await loadAccount();}finally{setSearchBusy(false);}
+import {useCallback,useEffect,useMemo,useState} from 'react';
+import type {Session} from '@supabase/supabase-js';
+import {START_CASH,changeOf,valuate,type Account,type ListingRequest,type Meme} from '@/lib/game';
+import {browserSupabase,oauthProviders} from '@/lib/supabase-browser';
+
+type View='market'|'assets'|'history'|'rank'|'listing';
+type State={dataDate:string;note:string;updatedAt:string}|null;
+type RankRow={rank:number;nickname:string;me:boolean;total:number;pnl:number};
+const fmt=(n:number)=>Math.round(n).toLocaleString('ko-KR');
+const signed=(n:number)=>(n>0?'+':'')+n.toFixed(2)+'%';
+const tone=(n:number)=>n>0?'up':n<0?'down':'flat';
+const arrow=(n:number)=>n>0?'▲':n<0?'▼':'–';
+const norm=(s:string)=>String(s||'').toLowerCase().replace(/[\s'"‘’“”·.,!?~\-_()]/g,'');
+
+function Spark({hist}:{hist:Meme['history']}){
+ const ps=hist.map(x=>x.p),w=72,h=28;
+ if(ps.length<2)return <svg className="spark" viewBox={`0 0 ${w} ${h}`} aria-hidden="true"><line x1="0" y1={h/2} x2={w} y2={h/2} stroke="var(--line)" strokeWidth="1.5"/></svg>;
+ const min=Math.min(...ps),max=Math.max(...ps),r=max-min||1;
+ const pts=ps.map((p,i)=>`${(i/(ps.length-1)*w).toFixed(1)},${(h-2-(p-min)/r*(h-4)).toFixed(1)}`).join(' ');
+ return <svg className="spark" viewBox={`0 0 ${w} ${h}`} aria-hidden="true"><polyline points={pts} fill="none" stroke={ps.at(-1)!>=ps[0]?'var(--up)':'var(--down)'} strokeWidth="1.6" strokeLinejoin="round"/></svg>;
+}
+function Chart({m}:{m:Meme}){
+ const hist=m.history,W=560,H=200,L=8,R=58,T=12,B=26;
+ if(hist.length<2)return <svg className="chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="차트 데이터 부족"><rect x="0" y="0" width={W} height={H} fill="var(--soft)" rx="8"/><text x={W/2} y={H/2} textAnchor="middle">상장 {hist.length}일차 · 내일부터 차트가 그려져요</text></svg>;
+ const ps=hist.map(x=>x.p),min=Math.min(...ps),max=Math.max(...ps),pad=(max-min)*.12||max*.05||1,lo=Math.max(0,min-pad),hi=max+pad;
+ const x=(i:number)=>L+i/(hist.length-1)*(W-L-R),y=(p:number)=>T+(1-(p-lo)/(hi-lo))*(H-T-B);
+ const line=hist.map((d,i)=>`${x(i).toFixed(1)},${y(d.p).toFixed(1)}`).join(' '),last=hist.length-1;
+ const c=ps[last]>=ps[0]?'var(--up)':'var(--down)';
+ const labels=[...new Set([0,Math.floor(last/2),last])];
+ return <svg className="chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${m.name} 일별 가격`}>
+  {[hi-pad,(hi+lo)/2,lo+pad].map((v,i)=><g key={i}><line x1={L} x2={W-R} y1={y(v)} y2={y(v)} stroke="var(--line)" strokeDasharray="3 4"/><text x={W-R+6} y={y(v)+4}>{fmt(v)}</text></g>)}
+  <polygon points={`${x(0)},${H-B} ${line} ${x(last)},${H-B}`} fill={c} opacity=".09"/>
+  <polyline points={line} fill="none" stroke={c} strokeWidth="2.2" strokeLinejoin="round"/>
+  <circle cx={x(last)} cy={y(ps[last])} r="4" fill={c}/>
+  {labels.map(i=><text key={i} x={x(i)} y={H-6} textAnchor={i===0?'start':i===last?'end':'middle'}>{hist[i].d.slice(5).replace('-','.')}</text>)}
+ </svg>;
+}
+
+export default function Exchange(){
+ const sb=useMemo(()=>browserSupabase(),[]);
+ const [session,setSession]=useState<Session|null>(null);
+ const [memes,setMemes]=useState<Meme[]>([]),[state,setState]=useState<State>(null),[loaded,setLoaded]=useState(false),[marketError,setMarketError]=useState('');
+ const [account,setAccount]=useState<Account|null>(null),[nickname,setNickname]=useState('');
+ const [view,setView]=useState<View>('market'),[selected,setSelected]=useState<string|null>(null),[side,setSide]=useState<'buy'|'sell'>('buy');
+ const [filter,setFilter]=useState(''),[sort,setSort]=useState('hot'),[qty,setQty]=useState('1');
+ const [orderMsg,setOrderMsg]=useState<{t:string;ok?:boolean}|null>(null),[busy,setBusy]=useState(false);
+ const [discQ,setDiscQ]=useState(''),[discMsg,setDiscMsg]=useState<{t:string;ok?:boolean;offer?:boolean}|null>(null);
+ const [reqName,setReqName]=useState(''),[reqMsg,setReqMsg]=useState<{t:string;ok?:boolean}|null>(null),[requests,setRequests]=useState<ListingRequest[]>([]);
+ const [ranking,setRanking]=useState<RankRow[]|null>(null),[loginOpen,setLoginOpen]=useState(false);
+
+ const api=useCallback(async(path:string,init:RequestInit={})=>{
+  const token=session?.access_token;
+  const r=await fetch(path,{...init,headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`}:{}),...init.headers},cache:'no-store'});
+  const data=await r.json().catch(()=>({}));
+  return {ok:r.ok,status:r.status,data};
+ },[session]);
+
+ // Market (public) + periodic refresh.
+ const loadMarket=useCallback(async()=>{
+  try{const r=await fetch('/api/market');const d=await r.json();if(!r.ok)throw Error(d.error??'시세를 불러오지 못했어요.');
+   setMemes(d.memes);setState(d.state);setMarketError('');}
+  catch(e){setMarketError((e as Error).message);}finally{setLoaded(true);}
+ },[]);
+ useEffect(()=>{
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch + polling
+  loadMarket();const t=setInterval(loadMarket,120000);return()=>clearInterval(t);},[loadMarket]);
+
+ // Auth session.
+ useEffect(()=>{
+  if(!sb)return;
+  sb.auth.getSession().then(({data})=>setSession(data.session));
+  const {data}=sb.auth.onAuthStateChange((_e,s)=>{setSession(s);if(s)setLoginOpen(false);});
+  return()=>data.subscription.unsubscribe();
+ },[sb]);
+ useEffect(()=>{
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- account follows the session
+  if(!session){setAccount(null);setNickname('');return;}
+  api('/api/me').then(r=>{if(r.ok){setAccount(r.data.account);setNickname(r.data.nickname);}});
+ },[session,api]);
+
+ const loadRequests=useCallback(async()=>{const r=await api('/api/requests');if(r.ok)setRequests(r.data.requests);},[api]);
+ const loadRanking=useCallback(async()=>{const r=await api('/api/ranking');if(r.ok)setRanking(r.data.ranking);},[api]);
+ useEffect(()=>{
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- tab data loads when the tab opens
+  if(view==='listing')loadRequests();if(view==='rank')loadRanking();},[view,loadRequests,loadRanking]);
+
+ const live=memes.filter(m=>m.status==='listed');
+ const current=memes.find(m=>m.id===selected)??[...live].sort((a,b)=>b.score-a.score)[0];
+ const p=account?valuate(account,memes):null;
+ const rows=useMemo(()=>{
+  const q=norm(filter);
+  const list=memes.filter(m=>!q||norm(m.name).includes(q)||m.keywords.some(k=>norm(k).includes(q)));
+  return list.sort((a,b)=>sort==='up'?changeOf(b)-changeOf(a):sort==='down'?changeOf(a)-changeOf(b):sort==='new'?b.listedAt.localeCompare(a.listedAt):Number(a.status==='delisted')-Number(b.status==='delisted')||b.score-a.score);
+ },[memes,filter,sort]);
+ const tape=[...live].sort((a,b)=>b.score-a.score).slice(0,16);
+ const holding=current&&account?account.holdings[current.id]:undefined;
+ const effSide=current?.status==='delisted'?'sell':side;
+ const maxQty=current&&account?(effSide==='buy'?Math.floor(account.cash/current.price):holding?.q??0):0;
+ const q=Math.floor(Number(qty)||0);
+
+ function choose(id:string){setSelected(id);setOrderMsg(null);setQty('1');if(window.innerWidth<860)setTimeout(()=>document.getElementById('detail')?.scrollIntoView({behavior:'smooth',block:'start'}),0);}
+ async function order(){
+  if(!current||busy)return;
+  if(!session){setLoginOpen(true);return;}
+  setBusy(true);setOrderMsg(null);
+  const r=await api('/api/trade',{method:'POST',body:JSON.stringify({id:crypto.randomUUID(),memeId:current.id,side:effSide,quantity:q,price:current.price})});
+  setBusy(false);
+  if(!r.ok){setOrderMsg({t:r.data.error??'주문하지 못했어요.'});if(r.data.code==='PRICE_CHANGED')loadMarket();return;}
+  setAccount(r.data.account);
+  setOrderMsg({ok:true,t:`${current.name} ${fmt(q)}개 ${effSide==='buy'?'매수':'매도'} 완료${effSide==='sell'?` · 실현 손익 ${r.data.realized>0?'+':''}${fmt(r.data.realized)} P`:''}`});
  }
- async function requestListing(){
-  const name=discoveryQuery.trim();
-  if(requestBusy||!name)return;
-  setRequestBusy(true);setSearchError('');
-  try{
-   const r=await fetch('/api/listings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,guestToken:getGuestToken()})});
-   const data=await r.json() as {message?:string;status?:string;error?:string};
-   if(!r.ok)throw Error(data.error??'상장 신청을 하지 못했어요.');
-   setListingInfo({status:data.status??'candidate',name});setSearchStatus(data.message??'');
-  }catch(e){setSearchError((e as Error).message);}finally{setRequestBusy(false);}
+ async function discover(e:React.FormEvent){
+  e.preventDefault();
+  if(!discQ.trim()){setDiscMsg({t:'밈 이름을 적어 주세요.'});return;}
+  const r=await api('/api/reward',{method:'POST',body:JSON.stringify({query:discQ})});
+  if(!r.ok){setDiscMsg({t:r.data.error??'확인하지 못했어요.'});return;}
+  if(!r.data.found){setDiscMsg({t:'아직 상장되지 않은 밈이에요.',offer:true});return;}
+  const m=memes.find(x=>x.id===r.data.memeId);if(m)choose(m.id);
+  if(r.data.login){setDiscMsg({t:`${m?.emoji??''} ${m?.name??''} 발견! 로그인하면 발견 보상을 받을 수 있어요.`});return;}
+  if(r.data.account)setAccount(r.data.account);
+  setDiscMsg(r.data.duplicate?{t:`${m?.name}은(는) 오늘 이미 보상을 받았어요. 내일 다시 찾아보세요.`}:{ok:true,t:`${m?.emoji} ${m?.name} 발견! +${fmt(r.data.amount)} P (화제성 ${Math.round(m?.score??0)}점 × 50)`});
  }
- const chartPrices=current?.history.slice(-chartPeriod).map(p=>p.price)??[];
- const navs:[View,string,typeof BarChart3][]=[['market','밈 거래소',BarChart3],['assets','내 자산',Wallet],['history','거래 내역',History],['ranking','검색지수 랭킹',Flame]];
- return <div className="app-shell">
- <aside className={`sidebar ${menu?'mobile-open':''}`}><Link className="brand" href="/" aria-label="밈 거래소 홈"><div className="brand-mark">m<span>↗</span></div><div>밈 거래소<small>MEME EXCHANGE</small></div></Link><div className="side-label">WORKSPACE</div><nav>{navs.map(([id,label,Icon])=><button key={id} className={view===id?'nav-item active':'nav-item'} onClick={()=>navigate(id)}><Icon size={19}/>{label}{id==='market'&&<span className="nav-dot"/>}</button>)}</nav>
- <div className="sidebar-bottom"><div className="side-note"><Sparkles size={20}/><h3>유행을 먼저 알아본다면?</h3><p>나만의 안목으로<br/>밈 포트폴리오를 만들어봐.</p><button onClick={()=>setInfo(true)}>거래소 이용 가이드 <ChevronRight size={15}/></button></div><button className="help-button" onClick={()=>setInfo(true)}><BookOpen size={17}/> 가격은 어떻게 정해지나요?</button><div className="profile"><div className="avatar">M</div><div>밈 투자자<small>{memoryOnly?'게스트 · 현재 탭':'게스트 · 자동 저장'}</small></div><span className="beta">BETA</span></div></div></aside>
- {menu&&<button className="backdrop mobile-only" aria-label="메뉴 닫기" onClick={()=>setMenu(false)}/>}
- <div className="workspace"><header className="topbar"><div className="breadcrumb"><button className="mobile-only icon-button" aria-label="메뉴 열기" onClick={()=>setMenu(!menu)}><Menu size={22}/></button><span>워크스페이스</span><ChevronRight size={14}/><strong>{navs.find(n=>n[0]===view)?.[1]}</strong></div><div className="top-actions"><span className="demo-pill">모의 투자</span><button onClick={()=>setInfo(true)} className="icon-button" aria-label="이용 안내"><Info size={19}/></button><div className="avatar small">M</div></div></header>
- <main><div className="page-heading"><div><div className="eyebrow">CULTURE IS YOUR CURRENCY</div><h1>{view==='market'?'유행에 투자하는 새로운 방법.':view==='assets'?'나의 밈 포트폴리오':view==='history'?'거래 내역': '지금 주목받는 밈'}</h1><p>{view==='market'?'남들보다 먼저 발견하고, 나만의 밈에 투자하세요.':view==='assets'?'내가 알아본 유행, 지금 얼마가 되었을까요?':view==='history'?'매수부터 매도까지, 나의 투자 발자취.':`${source==='naver'?'네이버':'샘플'} 검색지수를 기준으로 정렬한 밈 순위예요.`}</p></div><button className="outline-button guide" onClick={()=>setInfo(true)}><BookOpen size={16}/> 이용 가이드</button></div>
- <div className="data-banner"><span><Info size={16}/><strong>{source==='naver'?'네이버 검색 유행도 연동':'샘플 시장 운영 중'}</strong><span>{source==='naver'?`${dataDate}까지 일간 데이터 · 하루 한 번 갱신 · 검색지수 1점 = 10 P`: "실제 검색량 미연동 · 1분마다 샘플 가격 갱신"}</span></span><button onClick={()=>setInfo(true)}>산정 기준 <ChevronRight size={14}/></button></div>
- {memoryOnly&&<div className="data-banner" role="status">브라우저 저장이 차단되어 이번 탭에서만 이어서 거래할 수 있어요. 탭을 닫거나 새로고침하면 이 자산에 다시 연결할 수 없어요.</div>}
- {(accountError||marketError)&&<div className="error-banner" role="alert"><span>{marketError||accountError}</span><button onClick={()=>{loadAccount();loadMarket();}}>다시 시도</button></div>}
- <section className="stats-grid" aria-label="자산 요약"><div className="stat-card featured"><div className="stat-label">총 보유 자산 <Wallet size={17}/></div><div className="stat-value">{account?(total===null?'평가 불완전':fmt(total)):'—'} <span>P</span></div><div className="stat-footer">{portfolio&&!portfolio.complete?'일부 보유 밈의 시세 데이터 없음':<>시작 자금 <b>1,000,000 P</b></>}</div></div><div className="stat-card"><div className="stat-label">총 투자 손익 <TrendingUp size={17}/></div><div className={`stat-value ${tone(pnl)}`}>{account?(pnl===null?'평가 불완전':`${pnl>=0?'+':''}${fmt(pnl)}`):'—'} <span>P</span></div><div className="stat-footer">총 수익률 <b className={tone(pnl)}>{account?(pnl===null?'평가 불완전':signed(pnl/(INITIAL_CASH+earned)*100)):'—'}</b></div></div><div className="stat-card"><div className="stat-label">주문 가능 포인트 <Wallet size={17}/></div><div className="stat-value">{account?fmt(account.cash):'—'} <span>P</span></div><div className="stat-footer">보유 밈 <b>{account?Object.keys(account.holdings).length:'—'}종목</b></div></div><div className="stat-card trend-stat"><div className="stat-label">상승률 1위 밈 <Flame size={17}/></div><div className="trend-name"><span>{hottest[0]?.emoji??'🍀'}</span>{hottest[0]?.name??(items.length?'데이터 부족':'시세 불러오는 중')}</div><div className="stat-footer">{source==='naver'?'네이버 · 전일 대비':'샘플 · 24시간'} <b className={(hottest[0]?.change??0)>=0?'up':'down'}>{hottest[0]?signed(hottest[0].change):'—'}</b></div></div></section>
- {view==='market'&&<>
- <section className="panel discovery-panel" aria-labelledby="discovery-title">
- <div className="discovery-heading"><div><span className="discovery-kicker"><Sparkles size={16}/> 검색해서 포인트 모으기</span><h2 id="discovery-title">알고 있는 밈을 찾아봐.</h2><p>조회수 1만 회당 1 P(최대 1,000 P). 검색 보상을 모아 투자해 보세요.</p></div><div className="discovery-earned"><span>누적 검색 보상</span><strong>{fmt(earned)} <small>P</small></strong></div></div>
- <form className="discovery-form" onSubmit={e=>{e.preventDefault();discover();}}><div className="discovery-input"><Search size={20}/><input aria-label="발견 보상을 받을 밈 이름" placeholder="예: 원영적 사고, 칠 가이, 중꺾마" maxLength={100} value={discoveryQuery} onChange={e=>setDiscoveryQuery(e.target.value)}/></div><button className="primary-button" disabled={!account||searchBusy||busy} type="submit">{searchBusy?'찾는 중…':'밈 검색'}</button></form>
- <div className="discovery-rules"><span>100만 회 → 100 P · 200만 회 → 200 P</span><span>밈마다 하루 1회 · 한국 시간 자정 초기화</span></div>
- <p className="discovery-source">검색 보상은 밈 키워드 유튜브 쇼츠의 최근 7일 조회수 기준이에요(갱신 전 밈은 샘플 값). 가격은 네이버 검색 추이로 매일 바뀌어요.</p>
- {searchError&&<p className="field-error" role="alert">{searchError}</p>}{searchStatus&&<p className="discovery-status" role="status">{searchStatus}</p>}
- {discoveryItems&&<div className="discovery-results">{discoveryItems.map(m=>{const claimed=account?.searchRewards?.day===rewardDay()&&account.searchRewards.claimed.includes(m.id);return <article className="discovery-result" key={m.id}><span className="coin-icon large" style={{background:m.color}}>{m.emoji}</span><div className="discovery-description"><h3>{m.name}</h3><p>{m.description}</p><span>{m.viewsSource==='youtube'?'유튜브 쇼츠 최근 7일 조회수':'샘플 조회수'} {fmt(m.views)}회</span></div><div className="discovery-result-action"><strong>+{fmt(m.reward)} P</strong><button className="outline-button" disabled={searchBusy||busy} onClick={()=>{if(claimed){choose(m.id);document.querySelector('.trading-grid')?.scrollIntoView({behavior:'smooth',block:'start'});}else discover(m.name);}}>{claimed?'보상 완료 · 거래하기':'발견하고 받기'}</button></div></article>})}{!discoveryItems.length&&<div className="discovery-empty">{listingInfo?.status==='candidate'?<>&lsquo;{listingInfo.name}&rsquo;은(는) 상장 심사 중이에요. 통과하면 거래소에 올라와요.</>:listingInfo?.status==='rejected'?<>&lsquo;{listingInfo.name}&rsquo;은(는) 아직 밈으로 보기 어렵다는 심사 결과가 나왔어요.</>:<>아직 상장되지 않은 밈이에요. 다른 이름으로 찾아보거나 상장을 신청해 보세요.<div style={{marginTop:12}}><button className="outline-button" disabled={requestBusy||!discoveryQuery.trim()} onClick={requestListing}><Sparkles size={14}/> {requestBusy?'신청하는 중…':`‘${discoveryQuery.trim()}’ 상장 신청`}</button></div></>}</div>}</div>}
- </section>
- <div className="trading-grid"><section className="panel chart-panel">{current?<><div className="chart-header"><div className="coin-title"><div className="coin-icon large" style={{background:current.color}}>{current.emoji}</div><div><h2>{current.name} <span className="tag">{current.category}</span>{current.status==='delisted'&&<span className="tag">상장폐지 · 매도만 가능</span>}</h2><span className="ticker">{current.symbol} / POINT</span></div></div><span className="sample-label">{source==='naver'?'네이버 일간 데이터':'샘플 데이터'}</span></div><div className="quote-row"><div><div className="quote">{current.price===null?'시세 데이터 없음':<>{fmt(current.price)} <span>P</span></>}</div><div className={`quote-change ${tone(current.change)}`}>{current.change!==null&&(current.change>=0?<ArrowUpRight size={16}/>:<ArrowDownRight size={16}/>)} {signed(current.change)} <span>{source==='naver'?'전일 대비':'지난 24시간 대비'}</span></div></div><div className="quote-metric">검색지수<strong>{indexLabel(current.index)} {current.index!==null&&<small>점</small>}</strong></div></div><div className="chart-controls"><div className="chart-type"><ChartNoAxesCombined size={16}/> 가격 추이</div><div className="segmented">{(source==='naver'?[[25,'1주'],[73,'2주'],[169,'1개월']]:[[25,'1일'],[73,'3일'],[169,'1주']]).map(([n,label])=><button key={n} className={period===n?'selected':''} onClick={()=>setPeriod(Number(n))}>{label}</button>)}</div></div><PriceChart meme={current} period={period}/><div className="chart-bottom">{chartPrices.length>=2&&<><span>최저 <b>{fmt(Math.min(...chartPrices))} P</b></span><span>최고 <b>{fmt(Math.max(...chartPrices))} P</b></span></>}{source==='naver'&&current.history.length>0&&<span>최근 관측 {new Date(current.history.at(-1)!.time).toLocaleDateString('ko-KR',{timeZone:'Asia/Seoul'})}</span>}<span className="last-update">{updated?new Date(updated).toLocaleTimeString('ko-KR',{hour12:false,timeZone:'Asia/Seoul'}):'—'} 기준</span></div></>:<div className="empty-state">시세를 불러오는 중이에요…</div>}</section>
- <section className="panel order-panel"><div className="panel-heading"><h2>주문하기</h2><span className="subtle">시장가</span></div><div className="order-tabs"><button className={side==='buy'?'buy active':''} onClick={()=>{setSide('buy');setOrderError('');setPendingId(null);}}>매수</button><button className={side==='sell'?'sell active':''} onClick={()=>{setSide('sell');setOrderError('');setPendingId(null);}}>매도</button></div><div className="order-available"><span>{side==='buy'?'주문 가능':'매도 가능'}</span><strong>{side==='buy'?`${account?fmt(account.cash):'—'} P`:`${holding?.quantity??0}개`}</strong></div><label className="field-label">주문 가격 <span>현재가</span></label><div className="readonly-field">{current?.price===null?'시세 데이터 없음':current?fmt(current.price):'—'} <span>P</span></div><label htmlFor="quantity" className="field-label">주문 수량</label><div className="quantity-field"><input id="quantity" disabled={!canTrade} type="number" min="1" step="1" inputMode="numeric" value={qty} onChange={e=>{setQty(e.target.value);setPendingId(null);setOrderError('');}}/><span>개</span></div><div className="percent-buttons">{[25,50,75,100].map(p=><button key={p} disabled={!canTrade} onClick={()=>{setQty(String(Math.floor(maxQty*p/100)));setPendingId(null);}}>{p===100?'최대':`${p}%`}</button>)}</div><div className="order-total"><span>주문 총액</span><strong>{cost!==null&&Number.isFinite(cost)&&cost>=0?fmt(cost):'—'} <small>P</small></strong></div><button className={`trade-button ${side==='sell'?'sell':''}`} disabled={!valid||busy||searchBusy} onClick={()=>{setConfirm(true);setOrderError('');}}>{current?.name??'밈'} {side==='buy'?'매수':'매도'}</button><p className="order-note">수수료 0% · 실제 돈이 사용되지 않아요</p>{current?.price===null&&<p className="field-error">시세 데이터 없음 · 매수·매도 불가</p>}{!valid&&canTrade&&account&&quantity>0&&<p className="field-error">{quantity>maxQty?(side==='buy'?'주문 가능 포인트가 부족해요.':'보유 수량을 확인해 주세요.'):'정수 수량을 입력해 주세요.'}</p>}</section></div>
- <section className="panel market-panel"><div className="market-heading"><div><h2>밈 마켓 <span className="count">{items.length}</span></h2><p>다음 유행의 주인공을 찾아보세요.</p></div><div className="search-box"><Search size={17}/><input aria-label="밈 검색" placeholder="밈 이름, 심볼 검색" value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button className="icon-button" aria-label="검색 지우기" onClick={()=>setQuery('')}><X size={15}/></button>}</div></div><div className="filter-row"><div className="filter-tabs">{['전체','유행어','캐릭터','챌린지','동물'].map(c=><button key={c} className={filter===c?'selected':''} onClick={()=>setFilter(c)}>{c}</button>)}</div><select aria-label="밈 정렬" value={sort} onChange={e=>setSort(e.target.value)}><option value="default">기본 순</option><option value="up">상승률 순</option><option value="price">가격 높은 순</option></select></div><div className="table-scroll"><table><thead><tr><th>밈 이름</th><th>현재가</th><th>{source==='naver'?'전일 변동':'24시간 변동'}</th><th>검색지수 <span title="샘플 상대 검색지수">ⓘ</span></th><th>{source==='naver'?'30일 추이':'7일 추이'}</th><th></th></tr></thead><tbody>{filtered.map(m=><tr key={m.id} className={selected===m.id?'selected-row':''}><td><button className="meme-cell" onClick={()=>choose(m.id)}><span className="coin-icon" style={{background:m.color}}>{m.emoji}</span><span><strong>{m.name}</strong><small>{m.symbol} <i>·</i> {m.category}</small></span></button></td><td className="numeric">{m.price===null?'시세 데이터 없음':<>{fmt(m.price)} <small>P</small></>}</td><td className={`numeric ${tone(m.change)}`}>{signed(m.change)}</td><td className="numeric index-cell">{indexLabel(m.index)}{m.index!==null&&<div className="index-bar"><span style={{width:`${Math.min(100,m.index)}%`}}/></div>}</td><td><Sparkline values={m.history.filter((_,i)=>source==='naver'||i%4===0).map(p=>p.price)} positive={(m.change??0)>=0}/></td><td><button disabled={!hasMarketPrice(m)} className={selected===m.id?'table-trade selected':'table-trade'} onClick={()=>{choose(m.id);document.querySelector('.trading-grid')?.scrollIntoView({behavior:'smooth',block:'start'});}}>{selected===m.id?'선택됨':'거래'}<ChevronRight size={14}/></button></td></tr>)}</tbody></table>{!filtered.length&&<div className="empty-state">{items.length?'검색 결과가 없어요. 다른 밈을 찾아보세요.':'시세를 불러오는 중이에요.'}</div>}</div></section></>}
- {view==='assets'&&<section className="panel"><div className="panel-heading"><h2>보유 밈</h2><span className="subtle">평가 금액 {portfolio?.value===null?'평가 불완전':`${fmt(portfolio?.value??null)} P`}</span></div>{portfolio&&portfolio.holdings.length?<div className="table-scroll"><table><thead><tr><th>밈</th><th>보유 수량</th><th>평균 매수가 / 매수 원가</th><th>평가 금액</th><th>평가 손익</th><th></th></tr></thead><tbody>{portfolio.holdings.map(h=><tr key={h.memeId}><td><div className="meme-cell"><span className="coin-icon" style={{background:h.color}}>{h.emoji}</span><strong>{h.name}</strong></div></td><td>{fmt(h.quantity)}개</td><td>{fmt(h.cost/h.quantity)} P<small className="block">원가 {fmt(h.cost)} P</small></td><td>{h.value===null?'시세 데이터 없음':`${fmt(h.value)} P`}</td><td className={tone(h.profit)}>{h.profit===null?'평가 불가':<>{h.profit>=0?'+':''}{fmt(h.profit)} P<small className="block">{h.cost>0?signed(h.profit/h.cost*100):'—'}</small></>}</td><td><button className="table-trade" disabled={h.value===null} onClick={()=>{choose(h.memeId);setSide('sell');setView('market');}}>매도 <ChevronRight size={14}/></button></td></tr>)}</tbody></table></div>:<div className="empty-state"><Wallet size={36}/><h3>아직 보유한 밈이 없어요</h3><p>100만 포인트로 첫 번째 밈에 투자해 보세요.</p><button className="primary-button" onClick={()=>setView('market')}>밈 둘러보기</button></div>}<div className="asset-summary"><span>누적 검색 보상</span><strong>{fmt(earned)} P</strong></div><div className="asset-summary"><span>누적 실현 손익</span><strong className={(account?.realized??0)>=0?'up':'down'}>{fmt(account?.realized??0)} P</strong></div></section>}
- {view==='history'&&<section className="panel"><div className="panel-heading"><h2>전체 거래 <span className="count">{account?.trades.length??0}</span></h2><span className="subtle">최근 500건 · 한국 시간</span></div>{account?.trades.length?<div className="table-scroll"><table><thead><tr><th>거래 시각</th><th>밈</th><th>유형</th><th>수량</th><th>체결가</th><th>거래 금액</th></tr></thead><tbody>{account.trades.map(t=>{const m=items.find(m=>m.id===t.memeId);return <tr key={t.id}><td className="date-cell">{new Date(t.time).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})}</td><td>{m?.emoji} {m?.name??t.memeId}</td><td><span className={`trade-badge ${t.side}`}>{t.side==='buy'?'매수':'매도'}</span></td><td>{fmt(t.quantity)}개</td><td>{fmt(t.price)} P</td><td>{fmt(t.quantity*t.price)} P</td></tr>})}</tbody></table></div>:<div className="empty-state"><History size={36}/><h3>첫 거래를 기다리고 있어요</h3><p>밈을 사고팔면 이곳에 기록돼요.</p><button className="primary-button" onClick={()=>setView('market')}>첫 거래 시작하기</button></div>}</section>}
- {view==='ranking'&&<section className="panel ranking-panel"><div className="panel-heading"><h2>검색지수 TOP 10</h2><span className="sample-label">{source==='naver'?'네이버 기반 게임 검색지수':'샘플 데이터 · 실제 인기 순위 아님'}</span></div>{[...items].sort((a,b)=>descending(a.index,b.index)).map((m,i)=><button className="rank-row" key={m.id} onClick={()=>{choose(m.id);setView('market');}}><span className={`rank-number ${i<3?'top':''}`}>{m.index===null?'—':String(i+1).padStart(2,'0')}</span><span className="coin-icon large" style={{background:m.color}}>{m.emoji}</span><span className="rank-name"><strong>{m.name}</strong><small>{m.category} · {m.symbol}</small></span><span className="rank-index"><strong>{indexLabel(m.index)}</strong><small>검색지수</small></span><span className={tone(m.change)}>{signed(m.change)}</span><ChevronRight size={18}/></button>)}</section>}
- <footer><span>밈 거래소 <b>·</b> 유행을 읽는 당신의 감각</span><span>가상 포인트는 현금으로 전환할 수 없습니다.</span></footer>
- </main></div>
- {toast&&<div className="toast" role="status"><Check size={18}/>{toast}<button aria-label="알림 닫기" onClick={()=>setToast('')}><X size={16}/></button></div>}
- {info&&<div className="modal-backdrop" onClick={()=>setInfo(false)}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="guide-title" onClick={e=>e.stopPropagation()}><button className="modal-close icon-button" aria-label="안내 닫기" onClick={()=>setInfo(false)} autoFocus><X size={22}/></button><span className="modal-icon">✦</span><h2 id="guide-title">유행을 읽고, 밈에 투자하세요.</h2><p className="modal-intro">밈 거래소는 가상 포인트로 즐기는 모의 투자 게임이에요.</p><div className="guide-step"><span>01</span><div><h3>로그인 없이 100만 포인트로 시작</h3><p>마음에 드는 밈을 고르고 수량을 입력하면 거래 준비 끝. 수수료는 없어요.</p></div></div><div className="guide-step"><span>02</span><div><h3>검색 관심도가 곧 가격</h3><p>가격은 네이버 검색어 트렌드로 매일 계산해요. 모든 밈을 같은 기준 검색어 ‘밈’과 비교해서, ‘밈’만큼 검색되면 검색지수 100점 = 1,000 P예요. 다른 밈이 새로 상장돼도 기존 밈 가격은 흔들리지 않아요. 최소 가격은 1 P이고, 실제 조회수나 검색 건수가 아니에요.</p></div></div><div className="guide-step"><span>03</span><div><h3>내 안목의 수익률을 확인</h3><p>총 자산은 보유 포인트 + 보유 밈의 현재 가치예요. 거래와 자산은 게스트로 자동 저장돼요. 같은 브라우저에서 이어서 이용할 수 있고, 사이트 저장 데이터 삭제·시크릿 모드·다른 기기에서는 새 자산으로 시작해요. 쿠키는 거래에 필요하지 않아요. 가상 포인트의 충전·출금은 없어요.</p></div></div><div className="guide-step"><span>04</span><div><h3>밈을 검색하고 발견 보상 받기</h3><p>조회수 1만 회당 1 P(최대 1,000 P). 조회수는 밈 키워드로 올라온 한국 유튜브 쇼츠의 최근 7일 합계이고, 아직 갱신 전인 밈은 샘플 값이에요. 같은 밈은 하루 한 번, 한국 시간 자정부터 다시 받을 수 있어요. 받은 보상은 바로 매수에 쓸 수 있고 투자 손익에는 포함하지 않아요.</p></div></div><div className="provider-note"><strong>네이버 유행도와 조회수는 달라요</strong><p>네이버 API는 상대 검색지수를 제공해요. 새 밈은 구글 급상승·유튜브 인기 영상·여러분의 상장 신청에서 후보로 모이고, 심사를 통과하면 상장돼요. 가격과 보상 단위는 게임 규칙이며 현금 가치가 없어요.</p></div><button className="primary-button wide" onClick={()=>setInfo(false)}>알겠어요</button></section></div>}
- {confirm&&current&&<div className="modal-backdrop" onClick={()=>!busy&&setConfirm(false)}><section className="modal order-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title" onClick={e=>e.stopPropagation()}><button className="modal-close icon-button" aria-label="주문 확인 닫기" disabled={busy} onClick={()=>setConfirm(false)} autoFocus><X size={22}/></button><div className="coin-icon large" style={{background:current.color}}>{current.emoji}</div><h2 id="confirm-title">{current.name} {side==='buy'?'매수':'매도'}</h2><p className="modal-intro">아래 내용으로 주문할까요?</p><div className="confirm-line"><span>수량</span><b>{fmt(quantity)}개</b></div><div className="confirm-line"><span>개당 가격</span><b>{fmt(current.price)} P</b></div><div className="confirm-line total"><span>총 주문 금액</span><b>{fmt(cost)} P</b></div><p className="order-note">주문 직전 가격이 바뀌면 다시 확인해 주세요.</p>{orderError&&<p className="field-error" role="alert">{orderError}</p>}<button className={`trade-button ${side==='sell'?'sell':''}`} disabled={busy||!valid} onClick={trade}>{busy?'처리 중…':`${side==='buy'?'매수':'매도'} 확정`}</button><button className="cancel-button" disabled={busy} onClick={()=>setConfirm(false)}>취소</button></section></div>}
+ async function requestListing(e:React.FormEvent){
+  e.preventDefault();
+  if(!session){setLoginOpen(true);return;}
+  const r=await api('/api/requests',{method:'POST',body:JSON.stringify({name:reqName})});
+  setReqMsg({t:r.ok?r.data.message:r.data.error??'신청하지 못했어요.',ok:r.ok});
+  if(r.ok){setReqName('');loadRequests();}
+ }
+ async function renameMe(){
+  const next=window.prompt?.('랭킹에 보일 닉네임 (2~12자)',nickname);
+  if(!next)return;
+  const r=await api('/api/me',{method:'PATCH',body:JSON.stringify({nickname:next})});
+  if(r.ok)setNickname(r.data.nickname);
+ }
+
+ const tapeItems=tape.map(m=>{const c=changeOf(m);return <span className="tape-item" key={m.id}>{m.emoji} <b>{m.name}</b> <span className="num">{fmt(m.price)}</span> <span className={`num ${tone(c)}`}>{arrow(c)} {Math.abs(c).toFixed(1)}%</span></span>;});
+ const tabs:[View,string][]=[['market','시장'],['assets','내 자산'],['history','거래 내역'],['rank','랭킹'],['listing','상장 신청']];
+ const needLogin=(what:string)=><div className="empty login-hint" style={{justifyItems:'center'}}><span>로그인하면 {what}을(를) 볼 수 있어요.</span><button className="btn" onClick={()=>setLoginOpen(true)}>로그인</button></div>;
+
+ return <>
+  <div className="tape" aria-hidden="true"><div className="tape-track">{tape.length?<>{tapeItems}{tapeItems}</>:<span className="tape-item">밈 거래소 · 시세 불러오는 중</span>}</div></div>
+  <div className="wrap">
+   <header className="top">
+    <div className="brand"><h1>밈 거래소</h1><p>요즘 뜨는 밈의 화제성이 곧 가격. 1,000,000 P로 시작해요.</p></div>
+    {session?<div style={{display:'grid',gap:8,justifyItems:'end'}}>
+     <div className="me"><b>{nickname||'투자자'}</b><button className="linkish" onClick={renameMe}>닉네임 바꾸기</button><button className="linkish" onClick={()=>sb?.auth.signOut()}>로그아웃</button></div>
+     <div className="wallet" aria-live="polite">
+      <div><span>보유 포인트</span><strong className="num">{account?fmt(account.cash):'—'}</strong></div>
+      <div><span>총 자산</span><strong className="num">{p?fmt(p.total):'—'}</strong></div>
+      <div><span>수익률</span><strong className={`num ${p?tone(p.pnl):''}`}>{p?signed(p.pnl/START_CASH*100):'—'}</strong></div>
+     </div></div>
+    :<button className="login-btn" onClick={()=>setLoginOpen(true)}>로그인 · 가입하고 1,000,000 P 받기</button>}
+   </header>
+
+   <nav className="tabs" role="tablist" aria-label="화면">
+    {tabs.map(([v,label])=><button key={v} role="tab" aria-selected={view===v} onClick={()=>setView(v)}>{label}</button>)}
+   </nav>
+   {marketError&&<div className="notice">{marketError}</div>}
+
+   {view==='market'&&<section>
+    <div className="panel discover">
+     <p><b>발견 보상</b> · 알고 있는 밈 이름을 검색하면 하루 한 번 화제성만큼 포인트를 받아요.</p>
+     <form className="line" onSubmit={discover}><input value={discQ} onChange={e=>setDiscQ(e.target.value)} maxLength={30} placeholder="예: 줴줴이야, 박수 치는 고양이" aria-label="발견 보상을 받을 밈 이름"/><button className="btn" type="submit">찾기</button></form>
+     {discMsg&&<div className={`msg ${discMsg.ok?'ok':''}`} role="status" style={{flexBasis:'100%'}}>{discMsg.t}{discMsg.offer&&<button className="btn ghost" style={{padding:'4px 10px',marginLeft:6}} onClick={()=>{setReqName(discQ);setView('listing');}}>상장 신청하기</button>}</div>}
+    </div>
+    <div className="market">
+     <div className="panel">
+      <div className="list-head">
+       <input value={filter} onChange={e=>setFilter(e.target.value)} placeholder="밈 검색" aria-label="밈 목록 검색"/>
+       <select value={sort} onChange={e=>setSort(e.target.value)} aria-label="정렬"><option value="hot">화제성 순</option><option value="up">상승률 순</option><option value="down">하락률 순</option><option value="new">새로 상장</option></select>
+      </div>
+      <div className="rows">
+       {!loaded?<div className="empty">시세를 불러오는 중이에요…</div>:!memes.length?<div className="empty">아직 상장된 밈이 없어요.</div>:!rows.length?<div className="empty">‘{filter}’에 맞는 밈이 없어요. 상장 신청 탭에서 신청할 수 있어요.</div>:
+       rows.map(m=>{const c=changeOf(m);return <button key={m.id} className="row" aria-current={current?.id===m.id} onClick={()=>choose(m.id)}>
+        <span className="emo">{m.emoji}</span>
+        <span className="name"><strong>{m.name}</strong><small>{m.category}{m.status==='delisted'?' · 상장폐지':''}</small></span>
+        <span className="px"><strong className="num">{fmt(m.price)}</strong><small className={`num ${tone(c)}`}>{signed(c)}</small></span>
+        <Spark hist={m.history}/></button>;})}
+      </div>
+     </div>
+     <div className="panel detail" id="detail">
+      {!current?<div className="empty">왼쪽에서 밈을 고르면 차트와 주문창이 나와요.</div>:(()=>{const c=changeOf(current),delisted=current.status==='delisted';return <>
+       <div className="d-head"><span className="emo">{current.emoji}</span><div><h2>{current.name}</h2>
+        <div className="chips"><span className="chip">{current.category}</span>{current.score>=70&&<span className="chip hot">급등 화제</span>}{delisted&&<span className="chip off">상장폐지 · 매도만 가능</span>}<span className="chip">화제성 {Math.round(current.score)}점</span></div></div></div>
+       <div className="quote"><span className="big num">{fmt(current.price)} P</span><span className={`chg num ${tone(c)}`}>{arrow(c)} {fmt(Math.abs(current.price-current.prev))} ({signed(c)})</span><span className="flat" style={{fontSize:13}}>전일 대비</span></div>
+       <p className="desc">{current.desc}</p>
+       <Chart m={current}/>
+       <div className="why"><h3>오늘의 재료</h3><p>{current.why||'아직 분석 메모가 없어요.'}</p>
+        {current.sources.length>0&&<ul>{current.sources.filter(s=>s.u.startsWith('https://')).slice(0,3).map(s=><li key={s.u}><a href={s.u} target="_blank" rel="noopener noreferrer">{s.t||s.u}</a></li>)}</ul>}</div>
+       <div className="order">
+        <div className="side" role="group" aria-label="주문 구분">
+         <button className="buy" aria-pressed={effSide==='buy'} disabled={delisted} onClick={()=>{setSide('buy');setOrderMsg(null);}}>매수</button>
+         <button className="sell" aria-pressed={effSide==='sell'} onClick={()=>{setSide('sell');setOrderMsg(null);}}>매도</button>
+        </div>
+        <div className="order-line"><span>{effSide==='buy'?'주문 가능':'보유 수량'}</span><b className="num">{!account?'로그인 필요':effSide==='buy'?`${fmt(account.cash)} P`:`${fmt(holding?.q??0)}개`}</b></div>
+        <div className="qty"><input type="number" min={1} step={1} inputMode="numeric" value={qty} onChange={e=>setQty(e.target.value)} aria-label="수량"/>
+         {[25,50,100].map(pct=><button key={pct} type="button" disabled={!account} onClick={()=>setQty(String(Math.max(1,Math.floor(maxQty*pct/100))))}>{pct===100?'최대':`${pct}%`}</button>)}</div>
+        <div className="order-line"><span>예상 금액</span><b className="num">{fmt(q*current.price)} P</b></div>
+        <button className={`go ${effSide}`} disabled={busy||q<1} onClick={order}>{!session?'로그인하고 거래하기':busy?'처리 중…':effSide==='buy'?'매수하기':'매도하기'}</button>
+        <div className={`msg ${orderMsg?(orderMsg.ok?'ok':'err'):''}`} role="status">{orderMsg?.t??(holding?`보유 ${fmt(holding.q)}개 · 평균 ${fmt(holding.cost/holding.q)} P`:'')}</div>
+       </div></>;})()}
+     </div>
+    </div>
+   </section>}
+
+   {view==='assets'&&<section>{!session?needLogin('내 자산'):<>
+    <div className="cards">
+     <div className="panel stat"><span>보유 포인트</span><strong className="num">{account?fmt(account.cash)+' P':'—'}</strong></div>
+     <div className="panel stat"><span>밈 평가액</span><strong className="num">{p?fmt(p.value)+' P':'—'}</strong></div>
+     <div className="panel stat"><span>투자 손익</span><strong className={`num ${p?tone(p.pnl):''}`}>{p?(p.pnl>0?'+':'')+fmt(p.pnl)+' P':'—'}</strong></div>
+     <div className="panel stat"><span>받은 발견 보상</span><strong className="num">{account?fmt(account.rewardTotal)+' P':'—'}</strong></div>
+    </div>
+    <div className="panel table-wrap"><table><thead><tr><th>밈</th><th>수량</th><th>평균 단가</th><th>현재가</th><th>평가액</th><th>손익</th></tr></thead><tbody>
+     {account&&Object.keys(account.holdings).length?Object.entries(account.holdings).map(([id,h])=>{const m=memes.find(x=>x.id===id),v=m?h.q*m.price:0,pr=v-h.cost;
+      return <tr key={id}><td>{m?.emoji??'❔'} {m?.name??id}</td><td className="num">{fmt(h.q)}</td><td className="num">{fmt(h.cost/h.q)}</td><td className="num">{m?fmt(m.price):'—'}</td><td className="num">{fmt(v)}</td><td className={`num ${tone(pr)}`}>{pr>0?'+':''}{fmt(pr)} ({signed(h.cost?pr/h.cost*100:0)})</td></tr>;})
+     :<tr><td colSpan={6} className="empty">아직 가진 밈이 없어요. 시장 탭에서 첫 매수를 해 보세요.</td></tr>}
+    </tbody></table></div></>}
+   </section>}
+
+   {view==='history'&&<section>{!session?needLogin('거래 내역'):<div className="panel table-wrap"><table><thead><tr><th>날짜</th><th>밈</th><th>구분</th><th>수량</th><th>가격</th><th>금액</th><th>실현 손익</th></tr></thead><tbody>
+    {account?.trades.length?account.trades.map(t=>{const m=memes.find(x=>x.id===t.m);return <tr key={t.id}>
+     <td className="num">{new Date(t.t).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})}</td><td>{m?.emoji} {m?.name??t.m}</td>
+     <td className={t.s==='buy'?'up':'down'}>{t.s==='buy'?'매수':'매도'}</td><td className="num">{fmt(t.q)}</td><td className="num">{fmt(t.p)}</td><td className="num">{fmt(t.q*t.p)}</td>
+     <td className={`num ${tone(t.r)}`}>{t.s==='sell'?(t.r>0?'+':'')+fmt(t.r):'—'}</td></tr>;})
+    :<tr><td colSpan={7} className="empty">거래 내역이 없어요.</td></tr>}
+   </tbody></table></div>}</section>}
+
+   {view==='rank'&&<section><div className="panel table-wrap"><table><thead><tr><th>순위</th><th>투자자</th><th>총 자산</th><th>수익률</th></tr></thead><tbody>
+    {!ranking?<tr><td colSpan={4} className="empty">불러오는 중…</td></tr>:!ranking.length?<tr><td colSpan={4} className="empty">아직 순위가 없어요. 첫 거래를 하면 올라가요.</td></tr>:
+    ranking.map(r=><tr key={r.rank}><td className="num">{r.rank}</td><td>{r.nickname}{r.me&&<> <span className="chip">나</span></>}</td><td className="num">{fmt(r.total)} P</td><td className={`num ${tone(r.pnl)}`}>{signed(r.pnl/START_CASH*100)}</td></tr>)}
+   </tbody></table></div></section>}
+
+   {view==='listing'&&<section>
+    <div className="listing">
+     <div className="panel form"><h2>새 밈 상장 신청</h2>
+      <p>여기 없는 밈을 알고 있다면 이름을 적어 주세요. 다음 날 아침 시세 갱신 때 Claude가 웹에서 실제로 유행 중인지 확인하고 상장 여부를 정해요.</p>
+      <form className="line" onSubmit={requestListing}><input value={reqName} onChange={e=>setReqName(e.target.value)} maxLength={30} placeholder="밈 이름 (2~30자)" aria-label="상장 신청할 밈 이름"/><button className="btn" type="submit">신청</button></form>
+      {reqMsg&&<div className={`msg ${reqMsg.ok?'ok':'err'}`} role="status">{reqMsg.t}</div>}
+     </div>
+     <div className="panel howto"><h2>시세는 이렇게 정해져요</h2><ol>
+      <li>매일 오전 9시쯤 Claude가 기사, 밈 정리 사이트, 숏폼 소식을 검색해요.</li>
+      <li>밈마다 화제성 점수(1~100)를 매기고, 점수 × 100이 그날 가격이에요. 하루 변동은 ±30%까지만.</li>
+      <li>새로 뜨는 밈은 상장하고, 신청된 밈도 확인해서 상장하거나 반려해요.</li>
+      <li>한동안 아무도 안 쓰는 밈은 상장폐지돼요. 보유 중이면 매도만 할 수 있어요.</li></ol>
+      <p>포인트는 게임용이고 현금 가치가 없어요.</p></div>
+    </div>
+    <div className="panel table-wrap" style={{marginTop:18}}><table><thead><tr><th>신청된 밈</th><th>신청일</th><th>상태</th><th>메모</th></tr></thead><tbody>
+     {requests.length?requests.map(r=><tr key={r.id}><td>{r.name}{r.mine&&<> <span className="chip">내 신청</span></>}</td><td className="num">{new Date(r.createdAt).toLocaleDateString('ko-KR',{timeZone:'Asia/Seoul'})}</td>
+      <td><span className={`status ${r.status}`}>{r.status==='listed'?'상장됨':r.status==='rejected'?'반려':'심사 대기'}</span></td><td style={{whiteSpace:'normal',textAlign:'left',color:'var(--muted)'}}>{r.note}</td></tr>)
+     :<tr><td colSpan={4} className="empty">아직 신청된 밈이 없어요.</td></tr>}
+    </tbody></table></div>
+   </section>}
+
+   <footer><span>{state?.dataDate?`시세 기준일 ${state.dataDate} · ${live.length}개 상장${state.note?` · ${state.note}`:''}`:'시세 기준일 —'}</span><span>오르면 빨강, 내리면 파랑 · 가격 단위 P(포인트)</span></footer>
+  </div>
+  {loginOpen&&<LoginModal onClose={()=>setLoginOpen(false)}/>}
+ </>;
+}
+
+function LoginModal({onClose}:{onClose:()=>void}){
+ const sb=browserSupabase(),providers=oauthProviders();
+ const [mode,setMode]=useState<'login'|'signup'>('login'),[email,setEmail]=useState(''),[pw,setPw]=useState(''),[nick,setNick]=useState('');
+ const [msg,setMsg]=useState<{t:string;ok?:boolean}|null>(null),[busy,setBusy]=useState(false);
+ useEffect(()=>{const h=(e:KeyboardEvent)=>{if(e.key==='Escape')onClose();};addEventListener('keydown',h);return()=>removeEventListener('keydown',h);},[onClose]);
+ async function submit(e:React.FormEvent){
+  e.preventDefault();if(!sb)return;
+  setBusy(true);setMsg(null);
+  if(mode==='login'){
+   const {error}=await sb.auth.signInWithPassword({email,password:pw});
+   setBusy(false);
+   if(error)setMsg({t:error.message.includes('Invalid login')?'이메일이나 비밀번호가 맞지 않아요.':error.message.includes('not confirmed')?'메일함에서 인증 링크를 먼저 눌러 주세요.':error.message});
+   return;
+  }
+  if(nick.trim().length<2){setBusy(false);setMsg({t:'닉네임은 2~12자로 정해 주세요.'});return;}
+  if(pw.length<8){setBusy(false);setMsg({t:'비밀번호는 8자 이상으로 정해 주세요.'});return;}
+  const {data,error}=await sb.auth.signUp({email,password:pw,options:{data:{nickname:nick.trim().slice(0,12)},emailRedirectTo:location.origin}});
+  setBusy(false);
+  if(error){setMsg({t:error.message.includes('already registered')?'이미 가입된 이메일이에요. 로그인해 주세요.':error.message});return;}
+  if(!data.session)setMsg({ok:true,t:'가입 완료. 메일함의 인증 링크를 누르면 바로 시작할 수 있어요.'});
+ }
+ return <div className="modal-back" onClick={onClose}>
+  <div className="modal" role="dialog" aria-modal="true" aria-labelledby="login-title" onClick={e=>e.stopPropagation()}>
+   <div className="row2"><h2 id="login-title">{mode==='login'?'로그인':'회원가입'}</h2><button className="linkish" onClick={onClose}>닫기</button></div>
+   {!sb?<p className="msg err">로그인 기능이 아직 설정되지 않았어요. (Supabase 공개 키 필요)</p>:<>
+    {providers.length>0&&<><div className="oauth">{providers.map(p=><button key={p} type="button" onClick={()=>sb.auth.signInWithOAuth({provider:p,options:{redirectTo:location.origin}})}>{p==='kakao'?'카카오로 계속하기':'Google로 계속하기'}</button>)}</div><div className="divider">또는 이메일로</div></>}
+    <form onSubmit={submit} style={{display:'grid',gap:10}}>
+     {mode==='signup'&&<label>닉네임 (랭킹에 보여요)<input id="nick" value={nick} onChange={e=>setNick(e.target.value)} maxLength={12} autoComplete="nickname"/></label>}
+     <label>이메일<input id="email" type="email" required value={email} onChange={e=>setEmail(e.target.value)} autoComplete="email"/></label>
+     <label>비밀번호{mode==='signup'&&' (8자 이상)'}<input id="pw" type="password" required value={pw} onChange={e=>setPw(e.target.value)} autoComplete={mode==='login'?'current-password':'new-password'}/></label>
+     <button className="btn" type="submit" disabled={busy}>{busy?'잠시만요…':mode==='login'?'로그인':'가입하고 1,000,000 P 받기'}</button>
+    </form>
+    {msg&&<div className={`msg ${msg.ok?'ok':'err'}`} role="status">{msg.t}</div>}
+    <button className="linkish" onClick={()=>{setMode(mode==='login'?'signup':'login');setMsg(null);}}>{mode==='login'?'처음이에요 · 회원가입':'이미 가입했어요 · 로그인'}</button>
+   </>}
+  </div>
  </div>;
 }
