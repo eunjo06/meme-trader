@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readNaverCredentials,fetchNaverTrends,fetchAllMemeTrends,trendDateRange,NAVER_TREND_URL} from '../lib/naver-api-hub.ts';
-import {buildNaverMarket,memes,hasMarketPrice,valuePortfolio,freshAccount,applySearchReward,applyTrade} from '../lib/market.ts';
+import {buildNaverMarket,SEED_LISTINGS as memes,hasMarketPrice,valuePortfolio,freshAccount,applySearchReward,applyTrade,PRICE_PER_SCORE} from '../lib/market.ts';
+const meme=id=>memes.find(m=>m.id===id);
 const credentials={clientId:'test-id',clientSecret:'test-secret'};
 const range={startDate:'2026-09-01',endDate:'2026-09-02'};
 const groups=[{groupName:'chill',keywords:['칠가이','chill guy']}];
@@ -75,7 +76,7 @@ function fixture(overrides={}){
 }
 async function mixedMarket(){
  const result=await fetchAllMemeTrends(credentials,allGroups,range,fixture({doge:[],chill:[{period:range.endDate,ratio:10}],cat:[{period:range.startDate,ratio:0},{period:range.endDate,ratio:0}]}));
- return {result,items:buildNaverMarket(result.trends)};
+ return {result,items:buildNaverMarket(memes,result.trends)};
 }
 test('mixed empty, single, normal and zero observations preserve the entire live market',async()=>{
  const {result,items}=await mixedMarket();
@@ -88,10 +89,14 @@ test('mixed empty, single, normal and zero observations preserve the entire live
  assert.deepEqual(doge.history,[]);
  assert.equal(hasMarketPrice(doge),false);
  assert.equal(chill.dataStatus,'limited');
- assert.deepEqual([chill.price,chill.index,chill.previous,chill.change],[2500,25,null,null]);
+ assert.deepEqual([chill.price,chill.previous,chill.change],[333,null,null]);
+ assert.ok(Math.abs(chill.index-100/3)<1e-9,'index is the score against the anchor, x100');
  assert.equal(chill.history.length,1);
  assert.equal(hasMarketPrice(chill),true);
- assert.deepEqual([lucky.price,lucky.previous,lucky.change,lucky.index],[10000,5000,100,100]);
+ // anchor averages 30, so ratios 20→40 become scores 0.667→1.333 (x1,000 P)
+ assert.deepEqual([lucky.price,lucky.previous],[1333,667]);
+ assert.ok(Math.abs(lucky.index-400/3)<1e-9);
+ assert.ok(Math.abs(lucky.change-(1333-667)/667*100)<1e-9);
  assert.equal(cat.index,0);
  assert.equal(cat.price,1);
  assert.equal(cat.change,0);
@@ -102,7 +107,7 @@ test('mixed empty, single, normal and zero observations preserve the entire live
 test('all empty memes return missing quotes; all observed zeros remain valid 1 P quotes',async()=>{
  for(const data of [[],[{period:range.startDate,ratio:0},{period:range.endDate,ratio:0}]]){
   const result=await fetchAllMemeTrends(credentials,allGroups,range,fixture(Object.fromEntries(memes.map(m=>[m.id,data]))));
-  const items=buildNaverMarket(result.trends);
+  const items=buildNaverMarket(memes,result.trends);
   assert.ok(items.every(m=>data.length?m.index===0&&m.price===1&&m.change===0:m.index===null&&m.price===null&&m.change===null));
  }
 });
@@ -121,8 +126,8 @@ test('sparse non-consecutive days cannot be reported as a daily change',async()=
  const {result}=await mixedMarket();
  const trend=result.trends.find(t=>t.title==='lucky');
  trend.scaledData[0].period='2026-08-30';
- const item=buildNaverMarket(result.trends).find(m=>m.id==='lucky');
- assert.equal(item.price,10000);
+ const item=buildNaverMarket(memes,result.trends).find(m=>m.id==='lucky');
+ assert.equal(item.price,1333);
  assert.equal(item.previous,null);
  assert.equal(item.change,null);
 });
@@ -131,7 +136,7 @@ test('unpriced holdings retain quantity and basis without fabricated asset total
  const account={...freshAccount(),cash:950000,holdings:{doge:{quantity:2,cost:20000},lucky:{quantity:3,cost:30000}}};
  const saved=structuredClone(account),portfolio=valuePortfolio(account,items);
  assert.equal(portfolio.complete,false);
- assert.equal(portfolio.knownValue,30000);
+ assert.equal(portfolio.knownValue,3*1333);
  assert.deepEqual([portfolio.value,portfolio.total,portfolio.pnl],[null,null,null]);
  const doge=portfolio.holdings.find(h=>h.memeId==='doge');
  assert.deepEqual([doge.quantity,doge.cost,doge.value,doge.profit],[2,20000,null,null]);
@@ -139,24 +144,24 @@ test('unpriced holdings retain quantity and basis without fabricated asset total
  assert.equal(valuePortfolio(account,items.filter(m=>m.id!=='doge')).total,null);
  assert.deepEqual(account,saved);
  const recovered=valuePortfolio(account,items.map(m=>m.id==='doge'?{...m,price:6000,dataStatus:'limited'}:m));
- assert.deepEqual([recovered.complete,recovered.value,recovered.total,recovered.pnl],[true,42000,992000,-8000]);
+ assert.deepEqual([recovered.complete,recovered.value,recovered.total,recovered.pnl],[true,12000+3999,950000+15999,-34001]);
  assert.equal(valuePortfolio(freshAccount(),[]).total,1000000);
 });
-test('search rewards retain sample view amounts, daily deduplication and Korea midnight reset',()=>{
+test('search rewards follow listing views, daily deduplication and Korea midnight reset',()=>{
  const now=Date.parse('2026-09-30T14:59:59Z');
- const first=applySearchReward(freshAccount(),'doge',now);
+ const first=applySearchReward(freshAccount(),meme('doge'),now);
  assert.equal(first.amount,280);
  assert.equal(first.account.cash,1000280);
  assert.equal(first.account.searchRewards.history[0].views,2800000);
- const repeat=applySearchReward(first.account,'doge',now);
+ const repeat=applySearchReward(first.account,meme('doge'),now);
  assert.equal(repeat.amount,0);
  assert.equal(repeat.duplicate,true);
- const next=applySearchReward(repeat.account,'doge',now+1000);
+ const next=applySearchReward(repeat.account,meme('doge'),now+1000);
  assert.equal(next.amount,280);
  assert.equal(next.account.cash,1000560);
  assert.equal(valuePortfolio(next.account,[]).pnl,0);
- assert.equal(applySearchReward(freshAccount(),'lucky',now).amount,100);
- assert.equal(applySearchReward(freshAccount(),'chill',now).amount,200);
+ assert.equal(applySearchReward(freshAccount(),meme('lucky'),now).amount,100);
+ assert.equal(applySearchReward(freshAccount(),meme('chill'),now).amount,200);
 });
 test('single observation quotes can trade and doge aliases explicitly describe the meme',async()=>{
  const {items}=await mixedMarket(),chill=items.find(m=>m.id==='chill');
@@ -164,4 +169,24 @@ test('single observation quotes can trade and doge aliases explicitly describe t
  const sold=applyTrade(bought,'chill','sell',2,chill.price,'sell');
  assert.equal(sold.cash,1000000);
  assert.deepEqual(memes.find(m=>m.id==='doge').keywords,['도지 밈','도지밈','doge meme']);
+});
+
+test('prices are anchored, not rescaled: a hot new listing leaves existing prices alone',async()=>{
+ const base=await fetchAllMemeTrends(credentials,allGroups,range,fixture());
+ const before=buildNaverMarket(memes,base.trends).find(m=>m.id==='lucky').price;
+ const hot={...meme('lucky'),id:'hot',name:'급상승 밈',keywords:['급상승 밈']};
+ const withHot=await fetchAllMemeTrends(credentials,[...allGroups,{groupName:'hot',keywords:hot.keywords}],range,fixture({hot:[{period:range.startDate,ratio:100},{period:range.endDate,ratio:100}]}));
+ const items=buildNaverMarket([...memes,hot],withHot.trends);
+ assert.equal(items.find(m=>m.id==='lucky').price,before);
+ assert.equal(items.find(m=>m.id==='hot').price,Math.round(100/30*PRICE_PER_SCORE));
+});
+test('the reference keyword defaults to a mid-sized term and can be overridden',async()=>{
+ const seen=[];
+ const spy=async(url,options)=>{seen.push(JSON.parse(options.body).keywordGroups[0].keywords[0]);return fixture()(url,options);};
+ await fetchAllMemeTrends(credentials,groups,range,spy);
+ await fetchAllMemeTrends(credentials,groups,range,spy,'짤');
+ assert.deepEqual(seen,['밈','짤']);
+});
+test('discovery reward is capped',()=>{
+ assert.equal(applySearchReward(freshAccount(),{id:'viral',views:999_000_000}).amount,1000);
 });

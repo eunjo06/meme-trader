@@ -61,8 +61,10 @@ export async function fetchNaverTrends(credentials:NaverCredentials,groups:Keywo
 /** Compare batches using the SAME reference keyword and date range in every request.
  * anchorScore is calculated, not an absolute search/view count or an original NAVER ratio.
  */
-export async function fetchAllMemeTrends(credentials:NaverCredentials,groups:KeywordGroup[],range=trendDateRange(),fetcher:typeof fetch=fetch){
- const reference:KeywordGroup={groupName:'__meme_reference__',keywords:['네이버']};
+/** Mid-sized on purpose: a huge reference like '네이버' squeezes small memes toward 0. */
+export const DEFAULT_ANCHOR_KEYWORD='밈';
+export async function fetchAllMemeTrends(credentials:NaverCredentials,groups:KeywordGroup[],range=trendDateRange(),fetcher:typeof fetch=fetch,anchorKeyword=DEFAULT_ANCHOR_KEYWORD){
+ const reference:KeywordGroup={groupName:'__meme_reference__',keywords:[anchorKeyword.trim()||DEFAULT_ANCHOR_KEYWORD]};
  if(new Set(groups.map(g=>g.groupName)).size!==groups.length||groups.some(g=>g.groupName===reference.groupName))throw new NaverApiError('INVALID_GROUPS','밈 이름이 중복됐어요.',400);
  const trends:MemeTrend[]=[];
  for(let offset=0;offset<groups.length;offset+=4){
