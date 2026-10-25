@@ -55,6 +55,10 @@ alter table meme_accounts enable row level security;
 alter table meme_requests enable row level security;
 alter table meme_state enable row level security;
 
+-- 서버(service_role)만 테이블을 쓰도록 권한을 명시해요. 새 Supabase 프로젝트는 기본 권한을 주지 않아요.
+grant usage on schema public to service_role;
+grant select, insert, update, delete on meme_memes, meme_accounts, meme_requests, meme_state to service_role;
+
 -- 첫 상장 27개 (2026-10-26 웹 조사)
 insert into meme_memes (id,name,name_key,emoji,category,description,keywords,score,price,prev,history,why,sources,status,listed_at,misses) values
   ('clapcat','박수 치는 검은 고양이','박수치는검은고양이','👏','짤·영상','AI 검은 고양이가 천천히 박수 치며 얄미운 상황을 비꼬는 리액션 짤.',array['박수 치는 검은 고양이','박수 치는 고양이','박수치는 검은 고양이']::text[],78,7800,7800,'[{"d": "2026-10-26", "p": 7800}]'::jsonb,'상장 첫날. 9월 말부터 리액션 짤로 퍼지며 10월에도 댓글창 단골.','[{"t": "인스타공백 밈 사전 (2026)", "u": "https://www.instablank.com/meme?sort=view&year=2026"}]'::jsonb,'listed','2026-10-26',0),
