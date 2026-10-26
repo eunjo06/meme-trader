@@ -2,8 +2,9 @@
 export const START_CASH = 10_000;
 /** Bumped when the starting economy changes; older accounts restart once on their next visit. */
 export const ECON_VERSION = 2;
-/** Attendance reward by day of a 7-day streak. Missing a day restarts at day 1; after day 7 the cycle restarts. */
-export const ATTEND_REWARDS = [1_000, 2_000, 3_000, 4_000, 5_000, 6_000, 10_000] as const;
+/** Attendance reward by day of a 7-day streak, 10,000 P in total. Missing a day restarts at day 1; after day 7 the cycle restarts. */
+export const ATTEND_REWARDS = [500, 1_000, 1_000, 1_500, 1_500, 2_000, 2_500] as const;
+export const ATTEND_WEEK_TOTAL = ATTEND_REWARDS.reduce((a, b) => a + b, 0);
 export const PRICE_PER_SCORE = 100;
 /** Shares gifted to the first player who requested a meme, when it gets listed. */
 export const DISCOVERY_SHARES = 3;

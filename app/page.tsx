@@ -1,7 +1,7 @@
 'use client';
 import {useCallback,useEffect,useMemo,useState} from 'react';
 import type {Session} from '@supabase/supabase-js';
-import {ATTEND_REWARDS,DISCOVERY_SHARES,START_CASH,attendance,changeOf,valuate,type Account,type ListingRequest,type Meme} from '@/lib/game';
+import {ATTEND_REWARDS,ATTEND_WEEK_TOTAL,DISCOVERY_SHARES,START_CASH,attendance,changeOf,valuate,type Account,type ListingRequest,type Meme} from '@/lib/game';
 import {browserSupabase,oauthProviders} from '@/lib/supabase-browser';
 
 type View='market'|'assets'|'history'|'rank'|'listing';
@@ -171,7 +171,7 @@ export default function Exchange(){
 
    {view==='market'&&<section>
     {(()=>{const a=account?attendance(account):{claimedToday:false,day:1,amount:ATTEND_REWARDS[0]};return <div className="panel attend">
-     <div className="attend-head"><p><b>출석 보상</b> · 7일 연속 출석하면 마지막 날 {fmt(ATTEND_REWARDS[6])} P! 하루라도 빠지면 1일차부터 다시 시작해요.</p>
+     <div className="attend-head"><p><b>출석 보상</b> · 매일 출석하면 날마다 늘어나서 7일 동안 총 {fmt(ATTEND_WEEK_TOTAL)} P! 하루라도 빠지면 1일차부터 다시 시작해요.</p>
       <button className="btn" onClick={attend} disabled={busy||a.claimedToday}>{!session?'로그인하고 출석하기':a.claimedToday?'오늘 출석 완료':`${a.day}일차 출석 +${fmt(a.amount)} P`}</button></div>
      <ol className="stamps" aria-label="7일 출석 현황">{ATTEND_REWARDS.map((amt,i)=>{const d=i+1,done=!!account&&(a.claimedToday?d<=a.day:d<a.day),today=!a.claimedToday&&d===a.day;
       return <li key={d} className={`stamp${done?' done':''}${today?' today':''}${d===7?' big':''}`}><span>{d}일차</span><b className="num">{d===7?'🎁 ':''}{fmt(amt)}</b><i aria-hidden="true">{done?'✓':''}</i></li>;})}</ol>

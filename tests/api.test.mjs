@@ -27,16 +27,16 @@ test('guest browses; login trades, earns, requests and ranks',async()=>{
 
  assert.equal((await call(routes.attend.POST,req('/api/attend',{method:'POST'}))).status,401);
  const att=await call(routes.attend.POST,req('/api/attend',{method:'POST',token:'alice'}));
- assert.deepEqual([att.body.day,att.body.amount,att.body.account.cash],[1,1000,11_000]);
+ assert.deepEqual([att.body.day,att.body.amount,att.body.account.cash],[1,500,10_500]);
  const att2=await call(routes.attend.POST,req('/api/attend',{method:'POST',token:'alice'}));
- assert.deepEqual([att2.body.duplicate,att2.body.account.cash],[true,11_000]);
+ assert.deepEqual([att2.body.duplicate,att2.body.account.cash],[true,10_500]);
 
  const stale=await call(routes.trade.POST,req('/api/trade',{method:'POST',token:'alice',body:{id:crypto.randomUUID(),memeId:'clapcat',side:'buy',quantity:1,price:cat.price+1}}));
  assert.equal(stale.body.code,'PRICE_CHANGED');
  const buy=await call(routes.trade.POST,req('/api/trade',{method:'POST',token:'alice',body:{id:crypto.randomUUID(),memeId:'clapcat',side:'buy',quantity:10,price:cat.price}}));
  assert.equal(buy.status,400,'10,000 P buys at most one 7,800 P meme');
  const buy1=await call(routes.trade.POST,req('/api/trade',{method:'POST',token:'alice',body:{id:crypto.randomUUID(),memeId:'clapcat',side:'buy',quantity:1,price:cat.price}}));
- assert.equal(buy1.status,200);assert.equal(buy1.body.account.cash,11_000-cat.price);
+ assert.equal(buy1.status,200);assert.equal(buy1.body.account.cash,10_500-cat.price);
  const tooMuch=await call(routes.trade.POST,req('/api/trade',{method:'POST',token:'alice',body:{id:crypto.randomUUID(),memeId:'clapcat',side:'sell',quantity:2,price:cat.price}}));
  assert.equal(tooMuch.status,400);
 
