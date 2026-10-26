@@ -1,7 +1,7 @@
 import './hooks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-const {freshAccount,applyTrade,applyDiscoveryGift,applyAttendance,attendance,needsRestart,valuate,findMeme,GameError,START_CASH,ATTEND_REWARDS,ATTEND_WEEK_TOTAL}=await import('../lib/game.ts');
+const {freshAccount,applyTrade,applyDiscoveryGift,applyAttendance,attendance,needsRestart,valuate,findMeme,GameError,START_CASH,ATTEND_REWARDS,ATTEND_WEEK_TOTAL,weekOf,weekEndsAt,prevWeekOf,rollover}=await import('../lib/game.ts');
 const {applyReport,parseReport}=await import('../lib/server/research.ts');
 const {SEED_MEMES}=await import('../lib/server/seed.ts');
 const meme=(over={})=>({id:'cat',name:'박수 치는 검은 고양이',keywords:['박수 치는 고양이'],price:7800,prev:7800,score:78,status:'listed',history:[{d:'2026-10-26',p:7800}],why:'',sources:[],misses:0,emoji:'👏',category:'짤·영상',desc:'',listedAt:'2026-10-26',...over});
@@ -86,4 +86,22 @@ test('attendance: rises daily to 10,000 P over 7 days, resets on a missed day, c
  const late=Date.parse('2026-10-26T14:59:00Z'), early=Date.parse('2026-10-26T15:01:00Z');
  const r1=applyAttendance(freshAccount(),late);
  assert.equal(applyAttendance(r1.account,early).day,2);
+});
+
+test('competition week runs Monday 00:00 to Sunday 23:59 KST',()=>{
+ assert.equal(weekOf(Date.parse('2026-10-25T14:59:00Z')),'2026-10-19','Sun 23:59 KST');
+ assert.equal(weekOf(Date.parse('2026-10-25T15:00:00Z')),'2026-10-26','Mon 00:00 KST');
+ assert.equal(weekOf(Date.parse('2026-11-01T14:00:00Z')),'2026-10-26');
+ assert.equal(new Date(weekEndsAt(Date.parse('2026-10-28T03:00:00Z'))).toISOString(),'2026-11-01T15:00:00.000Z');
+ assert.equal(prevWeekOf(Date.parse('2026-10-26T01:00:00Z')),'2026-10-19');
+});
+test('rollover: same week untouched, new week restarts, missing stamp joins this week',()=>{
+ const t=Date.parse('2026-10-28T03:00:00Z');
+ const a=freshAccount(t);
+ assert.equal(rollover(a,[],t).account,a);
+ const next=rollover({...a,cash:50_000,streak:4,attendDay:'2026-10-28'},[],t+7*864e5);
+ assert.equal(next.reason,'week');
+ assert.deepEqual([next.account.cash,next.account.streak,next.account.lastWeek.total,next.account.lastWeek.traded],[10_000,4,50_000,false]);
+ const {week,...noStamp}=a;
+ assert.deepEqual([rollover(noStamp,[],t).reason,rollover(noStamp,[],t).account.week,rollover(noStamp,[],t).account.cash],[null,week,10_000]);
 });

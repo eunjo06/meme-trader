@@ -7,6 +7,8 @@ export type MarketState={dataDate:string;note:string;updatedAt:string;log:string
 export type AccountRow={userId:string;nickname:string;data:Account;version:number};
 export type RequestRow=ListingRequest&{userId:string|null;nameKey:string};
 export type AuthUser={id:string;email:string|null;nickname:string};
+/** Frozen final standings of a finished week (Sunday closing prices). */
+export type WeekResult={week:string;savedAt:string;rows:{rank:number;userId:string;nickname:string;total:number;pnl:number}[]};
 
 export interface Store{
  listMemes():Promise<Meme[]>;
@@ -23,6 +25,8 @@ export interface Store{
  countRequestsSince(userId:string,sinceIso:string):Promise<number>;
  updateRequest(id:string,patch:{status:RequestRow['status'];note:string}):Promise<void>;
  verifyToken(token:string):Promise<AuthUser|null>;
+ getWeekResult(week:string):Promise<WeekResult|null>;
+ setWeekResult(r:WeekResult):Promise<void>;
 }
 export class StoreUnavailableError extends Error{
  constructor(){super('서버 저장소(Supabase)가 아직 연결되지 않았어요.');this.name='StoreUnavailableError';}
@@ -63,6 +67,10 @@ class SupabaseStore implements Store{
  async addRequest(name:string,userId:string){const {error}=await this.db.from('meme_requests').insert({name,name_key:norm(name),user_id:userId,status:'pending',note:''});must(error,'add request');}
  async countRequestsSince(userId:string,sinceIso:string){const {count,error}=await this.db.from('meme_requests').select('id',{count:'exact',head:true}).eq('user_id',userId).gte('created_at',sinceIso);must(error,'count');return count??0;}
  async updateRequest(id:string,patch:{status:RequestRow['status'];note:string}){const {error}=await this.db.from('meme_requests').update(patch).eq('id',id);must(error,'update request');}
+ // Week results live in meme_state as row 'week:YYYY-MM-DD' (rows in the log column) — no schema change needed.
+ async getWeekResult(week:string){const {data,error}=await this.db.from('meme_state').select('log,updated_at').eq('id',`week:${week}`).maybeSingle();must(error,'week result');
+  return data?{week,savedAt:data.updated_at,rows:(data.log??[]) as WeekResult['rows']}:null;}
+ async setWeekResult(r:WeekResult){const {error}=await this.db.from('meme_state').upsert({id:`week:${r.week}`,data_date:r.week,note:'weekly result',log:r.rows,updated_at:r.savedAt},{onConflict:'id',ignoreDuplicates:true});must(error,'set week result');}
  async verifyToken(token:string){
   const {data,error}=await this.db.auth.getUser(token);
   if(error||!data.user)return null;
@@ -90,6 +98,9 @@ export class MemoryStore implements Store{
  async countRequestsSince(userId:string,sinceIso:string){return this.requests.filter(r=>r.userId===userId&&r.createdAt>=sinceIso).length;}
  async updateRequest(id:string,patch:{status:RequestRow['status'];note:string}){const r=this.requests.find(x=>x.id===id);if(r)Object.assign(r,patch);}
  async verifyToken(token:string){return this.tokens.get(token)??null;}
+ weeks=new Map<string,WeekResult>();
+ async getWeekResult(week:string){const r=this.weeks.get(week);return r?structuredClone(r):null;}
+ async setWeekResult(r:WeekResult){if(!this.weeks.has(r.week))this.weeks.set(r.week,structuredClone(r));}
 }
 
 type Holder={__memeStore?:Store};

@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {applyTrade,valuate} from '@/lib/game';
 import {getStore} from '@/lib/server/store';
+import {loadAccount} from '@/lib/server/accounts';
 import {crossSite,currentUser,fail,handle,json} from '@/lib/server/http';
 export const dynamic='force-dynamic';
 const Order=z.object({id:z.string().uuid(),memeId:z.string().min(1).max(40),side:z.enum(['buy','sell']),quantity:z.number().int().positive().max(1_000_000),price:z.number().int().positive()});
@@ -13,8 +14,7 @@ export async function POST(request:Request){
   const parsed=Order.safeParse(await request.json().catch(()=>null));
   if(!parsed.success)return fail('주문 내용을 확인해 주세요.',400);
   const o=parsed.data,store=getStore();
-  const [row,memes]=await Promise.all([store.getAccount(user.id),store.listMemes()]);
-  if(!row)return fail('자산을 먼저 불러와 주세요.',409);
+  const memes=await store.listMemes(),{row}=await loadAccount(store,user,memes);
   const meme=memes.find(m=>m.id===o.memeId);
   if(!meme)return fail('없는 밈이에요.',404);
   if(meme.price!==o.price)return fail(`시세가 ${meme.price.toLocaleString('ko-KR')} P로 바뀌었어요. 확인 후 다시 주문해 주세요.`,409,'PRICE_CHANGED');

@@ -1,7 +1,8 @@
 /** Daily market job: Claude searches the Korean web, then the server applies the game rules to what it reports. */
 import Anthropic from '@anthropic-ai/sdk';
-import {CATEGORIES,DISCOVERY_SHARES,applyDiscoveryGift,findMeme,koreaDay,norm,priceFor,type Meme,type Source} from '../game';
+import {CATEGORIES,DISCOVERY_SHARES,applyDiscoveryGift,rollover,findMeme,koreaDay,norm,priceFor,type Meme,type Source} from '../game';
 import type {RequestRow,Store} from './store';
+import {lastWeekResult} from './accounts';
 
 export const MAX_NEW_PER_DAY=5;
 export const MAX_DAILY_MOVE=0.3;
@@ -123,6 +124,8 @@ export function applyReport(memes:Meme[],pending:RequestRow[],report:Report,day:
 }
 
 export async function runDaily(store:Store,{ask=askClaude,now=Date.now(),force=false}:{ask?:Ask;now?:number;force?:boolean}={}){
+ // Freeze last week's standings at Sunday's prices before anything changes them (Monday's run does the work; later runs find it saved).
+ await lastWeekResult(store,now).catch(e=>console.error('[daily] week result',e));
  const day=koreaDay(now),state=await store.getState();
  if(!force&&state?.dataDate===day)return {skipped:true,log:[`${day} 시세는 이미 반영됐어요.`]};
  const memes=await store.listMemes();
@@ -133,7 +136,7 @@ export async function runDaily(store:Store,{ask=askClaude,now=Date.now(),force=f
  for(const u of requestUpdates){
   await store.updateRequest(u.id,{status:u.status,note:u.note});
   const meme=u.gift&&next.find(m=>m.id===u.gift!.memeId);
-  if(u.gift&&meme&&await giveDiscoveryGift(store,u.gift.userId,meme,`gift-${u.id}`,now))log.push(`첫 발견 선물 ${meme.name} ${DISCOVERY_SHARES}주`);
+  if(u.gift&&meme&&await giveDiscoveryGift(store,u.gift.userId,meme,next,`gift-${u.id}`,now))log.push(`첫 발견 선물 ${meme.name} ${DISCOVERY_SHARES}주`);
  }
  const top=[...next].filter(m=>m.status==='listed').sort((a,b)=>(b.price-b.prev)/b.prev-(a.price-a.prev)/a.prev)[0];
  const note=text(report.note,200)||`오늘 최고 상승: ${top?.name??'-'}`;
@@ -143,11 +146,11 @@ export async function runDaily(store:Store,{ask=askClaude,now=Date.now(),force=f
 }
 
 /** Gift shares to the requester; retries if the account changed underneath (optimistic lock). */
-async function giveDiscoveryGift(store:Store,userId:string,meme:Meme,giftId:string,now:number){
+async function giveDiscoveryGift(store:Store,userId:string,meme:Meme,memes:Meme[],giftId:string,now:number){
  for(let i=0;i<3;i++){
   const row=await store.getAccount(userId);
   if(!row)return false;
-  const r=applyDiscoveryGift(row.data,meme,giftId,now);
+  const r=applyDiscoveryGift(rollover(row.data,memes,now).account,meme,giftId,now);
   if(r.duplicate)return false;
   if(await store.updateAccount(userId,r.account,row.version))return true;
  }

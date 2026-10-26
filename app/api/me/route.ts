@@ -1,23 +1,15 @@
 import {z} from 'zod';
-import {freshAccount,needsRestart} from '@/lib/game';
 import {getStore} from '@/lib/server/store';
+import {loadAccount} from '@/lib/server/accounts';
 import {crossSite,currentUser,fail,handle,json} from '@/lib/server/http';
 export const dynamic='force-dynamic';
-/** The logged-in player's account. Created with START_CASH on first visit; accounts from an older economy restart once. */
+/** The logged-in player's account for this week. Created with START_CASH; restarts every Monday 00:00 KST. */
 export async function GET(request:Request){
  try{
   const user=await currentUser(request);
   if(!user)return fail('로그인이 필요해요.',401,'LOGIN_REQUIRED');
-  const store=getStore();
-  await store.createAccount(user.id,user.nickname,freshAccount());
-  const row=(await store.getAccount(user.id))!;
-  if(needsRestart(row.data)){
-   const fresh=freshAccount();
-   if(await store.updateAccount(user.id,fresh,row.version))return json({account:fresh,nickname:row.nickname,restarted:true});
-   const again=(await store.getAccount(user.id))!;
-   return json({account:again.data,nickname:again.nickname});
-  }
-  return json({account:row.data,nickname:row.nickname});
+  const {row,reason}=await loadAccount(getStore(),user);
+  return json({account:row.data,nickname:row.nickname,...(reason?{restarted:reason}:{})});
  }catch(e){return handle(e,'내 자산을 불러오지 못했어요.');}
 }
 export async function PATCH(request:Request){

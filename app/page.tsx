@@ -7,6 +7,11 @@ import {browserSupabase,oauthProviders} from '@/lib/supabase-browser';
 type View='market'|'assets'|'history'|'rank'|'listing';
 type State={dataDate:string;note:string;updatedAt:string}|null;
 type RankRow={rank:number;nickname:string;me:boolean;total:number;pnl:number};
+type WeekInfo={start:string;endsAt:string};
+type LastWeek={week:string;top:{rank:number;nickname:string;total:number;me:boolean}[]}|null;
+const mmdd=(d:string)=>d.slice(5).replace('-','/');
+const addDays=(d:string,n:number)=>new Date(Date.parse(d+'T00:00:00Z')+n*864e5).toISOString().slice(0,10);
+function left(endsAt:string,now:number){const ms=Math.max(0,Date.parse(endsAt)-now),d=Math.floor(ms/864e5),h=Math.floor(ms%864e5/36e5),m=Math.floor(ms%36e5/6e4);return d>0?`${d}일 ${h}시간`:h>0?`${h}시간 ${m}분`:`${m}분`;}
 const fmt=(n:number)=>Math.round(n).toLocaleString('ko-KR');
 const signed=(n:number)=>(n>0?'+':'')+n.toFixed(2)+'%';
 const tone=(n:number)=>n>0?'up':n<0?'down':'flat';
@@ -48,7 +53,8 @@ export default function Exchange(){
  const [discQ,setDiscQ]=useState(''),[discMsg,setDiscMsg]=useState<{t:string;ok?:boolean;offer?:boolean}|null>(null);
  const [reqName,setReqName]=useState(''),[reqMsg,setReqMsg]=useState<{t:string;ok?:boolean}|null>(null),[requests,setRequests]=useState<ListingRequest[]>([]);
  const [ranking,setRanking]=useState<RankRow[]|null>(null),[loginOpen,setLoginOpen]=useState(false);
- const [attMsg,setAttMsg]=useState<{t:string;ok?:boolean}|null>(null),[restarted,setRestarted]=useState(false);
+ const [attMsg,setAttMsg]=useState<{t:string;ok?:boolean}|null>(null),[restarted,setRestarted]=useState<''|'econ'|'week'>('');
+ const [week,setWeek]=useState<WeekInfo|null>(null),[lastWeek,setLastWeek]=useState<LastWeek>(null),[now,setNow]=useState(()=>Date.now());
 
  const api=useCallback(async(path:string,init:RequestInit={})=>{
   const token=session?.access_token;
@@ -77,11 +83,12 @@ export default function Exchange(){
  useEffect(()=>{
   // eslint-disable-next-line react-hooks/set-state-in-effect -- account follows the session
   if(!session){setAccount(null);setNickname('');return;}
-  api('/api/me').then(r=>{if(r.ok){setAccount(r.data.account);setNickname(r.data.nickname);setRestarted(!!r.data.restarted);}});
+  api('/api/me').then(r=>{if(r.ok){setAccount(r.data.account);setNickname(r.data.nickname);setRestarted(r.data.restarted??'');}});
  },[session,api]);
 
  const loadRequests=useCallback(async()=>{const r=await api('/api/requests');if(r.ok)setRequests(r.data.requests);},[api]);
- const loadRanking=useCallback(async()=>{const r=await api('/api/ranking');if(r.ok)setRanking(r.data.ranking);},[api]);
+ const loadRanking=useCallback(async()=>{const r=await api('/api/ranking');if(r.ok){setRanking(r.data.ranking);setWeek(r.data.week);setLastWeek(r.data.lastWeek);}},[api]);
+ useEffect(()=>{const t=setInterval(()=>setNow(Date.now()),30000);return()=>clearInterval(t);},[]);
  useEffect(()=>{
   // eslint-disable-next-line react-hooks/set-state-in-effect -- tab data loads when the tab opens
   if(view==='listing')loadRequests();if(view==='rank')loadRanking();},[view,loadRequests,loadRanking]);
@@ -152,7 +159,7 @@ export default function Exchange(){
   <div className="tape" aria-hidden="true"><div className="tape-track">{tape.length?<>{tapeItems}{tapeItems}</>:<span className="tape-item">밈 거래소 · 시세 불러오는 중</span>}</div></div>
   <div className="wrap">
    <header className="top">
-    <div className="brand"><h1>밈 거래소</h1><p>요즘 뜨는 밈의 화제성이 곧 가격. {fmt(START_CASH)} P로 시작하고, 매일 출석하면 더 받아요.</p></div>
+    <div className="brand"><h1>밈 거래소</h1><p>요즘 뜨는 밈의 화제성이 곧 가격. 매주 월요일 {fmt(START_CASH)} P로 새 출발, 일요일 마감 1위는 바나나우유 🍌🥛</p></div>
     {session?<div style={{display:'grid',gap:8,justifyItems:'end'}}>
      <div className="me"><b>{nickname||'투자자'}</b><button className="linkish" onClick={renameMe}>닉네임 바꾸기</button><button className="linkish" onClick={()=>sb?.auth.signOut()}>로그아웃</button></div>
      <div className="wallet" aria-live="polite">
@@ -167,7 +174,8 @@ export default function Exchange(){
     {tabs.map(([v,label])=><button key={v} role="tab" aria-selected={view===v} onClick={()=>setView(v)}>{label}</button>)}
    </nav>
    {marketError&&<div className="notice">{marketError}</div>}
-   {restarted&&<div className="notice info">포인트 제도가 바뀌어서 {fmt(START_CASH)} P로 새로 시작해요. 이제 매일 출석하면 포인트를 받아요!</div>}
+   {restarted==='econ'&&<div className="notice info">포인트 제도가 바뀌어서 {fmt(START_CASH)} P로 새로 시작해요. 이제 매일 출석하면 포인트를 받아요!</div>}
+   {restarted==='week'&&<div className="notice info">새 주가 시작돼서 모두 {fmt(START_CASH)} P로 새 출발해요.{account?.lastWeek?` 지난주 최종 총 자산은 ${fmt(account.lastWeek.total)} P였어요.`:''} 출석 연속 기록은 그대로예요.</div>}
 
    {view==='market'&&<section>
     {(()=>{const a=account?attendance(account):{claimedToday:false,day:1,amount:ATTEND_REWARDS[0]};return <div className="panel attend">
@@ -245,8 +253,17 @@ export default function Exchange(){
     :<tr><td colSpan={7} className="empty">거래 내역이 없어요.</td></tr>}
    </tbody></table></div>}</section>}
 
-   {view==='rank'&&<section><div className="panel table-wrap"><table><thead><tr><th>순위</th><th>투자자</th><th>총 자산</th><th>수익률</th></tr></thead><tbody>
-    {!ranking?<tr><td colSpan={4} className="empty">불러오는 중…</td></tr>:!ranking.length?<tr><td colSpan={4} className="empty">아직 순위가 없어요. 첫 거래를 하면 올라가요.</td></tr>:
+   {view==='rank'&&<section>
+    <div className="panel week-banner">
+     <div><b>이번 주 랭킹</b><span>{week?`${mmdd(week.start)}(월) ~ ${mmdd(addDays(week.start,6))}(일)`:'월요일 ~ 일요일'}</span></div>
+     <div className="prize">일요일 마감 1위에게 <b>바나나우유 🍌🥛</b></div>
+     <div className="countdown">{week?<>마감까지 <b className="num">{left(week.endsAt,now)}</b></>:'—'}</div>
+     <p>매주 월요일 0시에 모두 {fmt(START_CASH)} P로 새로 시작해요. 같은 출발선이라 총 자산 순위가 곧 이번 주 성적이에요.</p>
+    </div>
+    {lastWeek&&lastWeek.top.length>0&&<div className="panel last-week"><b>지난주 결과 ({mmdd(lastWeek.week)}~{mmdd(addDays(lastWeek.week,6))})</b>
+     <ol>{lastWeek.top.map(r=><li key={r.rank}><span>{['🥇','🥈','🥉'][r.rank-1]}</span>{r.nickname}{r.me&&<> <span className="chip">나</span></>}<b className="num">{fmt(r.total)} P</b>{r.rank===1&&<span className="chip hot">🍌 바나나우유</span>}</li>)}</ol></div>}
+    <div className="panel table-wrap"><table><thead><tr><th>순위</th><th>투자자</th><th>총 자산</th><th>수익률</th></tr></thead><tbody>
+    {!ranking?<tr><td colSpan={4} className="empty">불러오는 중…</td></tr>:!ranking.length?<tr><td colSpan={4} className="empty">이번 주 순위가 아직 없어요. 첫 거래를 하면 올라가요.</td></tr>:
     ranking.map(r=><tr key={r.rank}><td className="num">{r.rank}</td><td>{r.nickname}{r.me&&<> <span className="chip">나</span></>}</td><td className="num">{fmt(r.total)} P</td><td className={`num ${tone(r.pnl)}`}>{signed(r.pnl/START_CASH*100)}</td></tr>)}
    </tbody></table></div></section>}
 

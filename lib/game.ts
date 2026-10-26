@@ -24,14 +24,26 @@ export type Account = {
   cash: number; holdings: Record<string, Holding>; trades: Trade[];
   rewardDay: string; claimed: string[]; rewardTotal: number;
   econ?: number; attendDay?: string; streak?: number;
+  /** Monday (KST) of the competition week this account belongs to. */
+  week?: string;
+  lastWeek?: WeekScore;
 };
+export type WeekScore = { week: string; total: number; pnl: number; traded: boolean };
 export type ListingRequest = { id: string; name: string; status: 'pending' | 'listed' | 'rejected'; note: string; createdAt: string; mine?: boolean };
 
-export const freshAccount = (): Account => ({ cash: START_CASH, holdings: {}, trades: [], rewardDay: '', claimed: [], rewardTotal: 0, econ: ECON_VERSION, attendDay: '', streak: 0 });
+export const freshAccount = (now = Date.now()): Account => ({ cash: START_CASH, holdings: {}, trades: [], rewardDay: '', claimed: [], rewardTotal: 0, econ: ECON_VERSION, attendDay: '', streak: 0, week: weekOf(now) });
 export const needsRestart = (a: Pick<Account, 'econ'>) => (a.econ ?? 1) < ECON_VERSION;
 export const priceFor = (score: number) => Math.max(1, Math.round(score * PRICE_PER_SCORE));
 export const changeOf = (m: Pick<Meme, 'price' | 'prev'>) => (m.prev ? ((m.price - m.prev) / m.prev) * 100 : 0);
 export const koreaDay = (now = Date.now()) => new Date(now + 9 * 3600e3).toISOString().slice(0, 10);
+const KST = 9 * 3600e3, DAY = 86400e3;
+/** Monday 00:00 KST that starts the competition week containing `now`, as a timestamp. */
+export const weekStartAt = (now = Date.now()) => { const k = now + KST, dow = (new Date(k).getUTCDay() + 6) % 7; return Math.floor(k / DAY) * DAY - dow * DAY - KST; };
+/** The week's Monday as YYYY-MM-DD (KST). */
+export const weekOf = (now = Date.now()) => koreaDay(weekStartAt(now));
+/** When this week's ranking closes: next Monday 00:00 KST. */
+export const weekEndsAt = (now = Date.now()) => weekStartAt(now) + 7 * DAY;
+export const prevWeekOf = (now = Date.now()) => weekOf(weekStartAt(now) - DAY);
 export const norm = (s: string) => String(s || '').normalize('NFC').toLowerCase().replace(/[\s'"‘’“”·.,!?~\-_()]/g, '');
 
 export class GameError extends Error {}
@@ -82,7 +94,7 @@ export function findMeme<T extends Pick<Meme, 'name' | 'keywords' | 'status'>>(m
 /** First finder of a new meme gets DISCOVERY_SHARES shares at the listing price. Counted as a reward, so it is not investment profit. */
 export function applyDiscoveryGift(account: Account, meme: Pick<Meme, 'id' | 'price'>, giftId: string, now = Date.now()) {
   if (account.trades.some((t) => t.id === giftId)) return { account, duplicate: true };
-  const next = structuredClone(needsRestart(account) ? freshAccount() : account);
+  const next = structuredClone(account);
   const value = DISCOVERY_SHARES * meme.price;
   const h = next.holdings[meme.id] ?? { q: 0, cost: 0 };
   next.holdings[meme.id] = { q: h.q + DISCOVERY_SHARES, cost: h.cost + value };
@@ -109,4 +121,20 @@ export function applyAttendance(account: Account, now = Date.now()) {
   next.cash += a.amount;
   next.rewardTotal = (next.rewardTotal || 0) + a.amount;
   return { account: next, amount: a.amount, day: a.day, duplicate: false };
+}
+
+/**
+ * Every Monday 00:00 KST everyone restarts at START_CASH; the attendance streak carries over.
+ * Old-economy accounts restart too. Accounts without a week stamp belong to the current week.
+ */
+export function rollover(account: Account, memes: Pick<Meme, 'id' | 'price'>[], now = Date.now()): { account: Account; reason: 'econ' | 'week' | null } {
+  const week = weekOf(now);
+  if (needsRestart(account)) return { account: freshAccount(now), reason: 'econ' };
+  if (!account.week) return { account: { ...structuredClone(account), week }, reason: null };
+  if (account.week === week) return { account, reason: null };
+  const { total, pnl } = valuate(account, memes);
+  const next = freshAccount(now);
+  next.attendDay = account.attendDay ?? ''; next.streak = account.streak ?? 0;
+  next.lastWeek = { week: account.week, total, pnl, traded: account.trades.length > 0 };
+  return { account: next, reason: 'week' };
 }

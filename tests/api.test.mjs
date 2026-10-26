@@ -56,7 +56,7 @@ test('guest browses; login trades, earns, requests and ranks',async()=>{
  const rank0=await call(routes.ranking.GET,req('/api/ranking'));
  assert.ok(!rank0.body.ranking.some(r=>r.nickname==='옛날'),'old accounts are kept off the ranking');
  const oldMe=await call(routes.me.GET,req('/api/me',{token:'old'}));
- assert.deepEqual([oldMe.body.restarted,oldMe.body.account.cash],[true,10_000]);
+ assert.deepEqual([oldMe.body.restarted,oldMe.body.account.cash],['econ',10_000]);
  assert.equal((await call(routes.me.GET,req('/api/me',{token:'old'}))).body.restarted,undefined,'restart happens once');
 
  const rank=await call(routes.ranking.GET,req('/api/ranking',{token:'alice'}));
@@ -90,5 +90,38 @@ test('daily job: cron secret required, research applied, requests resolved, once
  assert.match((await store.listRequests(5))[0].note,/3주/);
  assert.equal((await store.getState()).dataDate,'2026-10-27');
  assert.equal((await runDaily(store,{ask:()=>{throw Error('should not run');},now})).skipped,true);
+ setStoreForTesting(undefined);
+});
+
+test('weekly reset: Monday 00:00 KST restarts accounts, last week is frozen at Sunday prices',async()=>{
+ const {freshAccount,applyTrade,applyAttendance}=await import('../lib/game.ts');
+ const {loadAccount,lastWeekResult}=await import('../lib/server/accounts.ts');
+ const store=new MemoryStore();setStoreForTesting(store);
+ const sun=Date.parse('2026-11-01T12:00:00Z'), mon=Date.parse('2026-11-01T15:30:00Z'); // Sun 21:00 KST, Mon 00:30 KST
+ const memes=await store.listMemes(), cat=memes.find(m=>m.id==='clapcat');
+ // two players trade during the week of 10/26
+ for(const [id,nick,q] of [['u-a','에이',1],['u-b','비',0]]){
+  let acc=applyAttendance(freshAccount(sun),sun).account;
+  if(q)acc=applyTrade(acc,cat,'buy',q,'t-'+id,sun).account; else acc=applyTrade(acc,memes.find(m=>m.id==='nyanya'),'buy',3,'t-'+id,sun).account;
+  await store.createAccount(id,nick,acc);
+ }
+ // A logs in after midnight: restarts with 10,000 P, streak kept, Sunday total remembered
+ const {row,reason}=await loadAccount(store,{id:'u-a',email:null,nickname:'에이'},memes,mon);
+ assert.equal(reason,'week');
+ assert.deepEqual([row.data.cash,row.data.trades.length,row.data.week,row.data.streak],[10_000,0,'2026-11-02',1]);
+ assert.deepEqual([row.data.lastWeek.week,row.data.lastWeek.total],['2026-10-26',10_500]);
+ // Sunday prices still in place (dataDate 2026-10-26 < Monday) → result is computed and saved
+ const r1=await lastWeekResult(store,mon);
+ assert.deepEqual(r1.rows.map(r=>[r.nickname,r.total]),[['에이',10_500],['비',10_500]]);
+ // Monday's price update must not change the frozen result
+ await store.saveMemes(memes.map(m=>({...m,price:m.price*2})));
+ await store.setState({dataDate:'2026-11-02',note:'',updatedAt:'',log:[]});
+ const r2=await lastWeekResult(store,mon+3600e3);
+ assert.deepEqual(r2.rows.map(r=>r.total),[10_500,10_500]);
+ assert.equal((await store.getWeekResult('2026-10-26')).rows.length,2,'saved once');
+ // the ranking route never sends user ids
+ const rank=await call(routes.ranking.GET,req('/api/ranking'));
+ assert.ok(rank.body.week.start&&rank.body.week.endsAt);
+ assert.ok(!JSON.stringify(rank.body).includes('u-a'),'ids never leave the server');
  setStoreForTesting(undefined);
 });
