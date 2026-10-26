@@ -1,7 +1,12 @@
 /** Pure game rules shared by the browser and the server. No I/O here. */
-export const START_CASH = 1_000_000;
+export const START_CASH = 10_000;
+/** Bumped when the starting economy changes; older accounts restart once on their next visit. */
+export const ECON_VERSION = 2;
+/** Attendance reward by day of a 7-day streak. Missing a day restarts at day 1; after day 7 the cycle restarts. */
+export const ATTEND_REWARDS = [1_000, 2_000, 3_000, 4_000, 5_000, 6_000, 10_000] as const;
 export const PRICE_PER_SCORE = 100;
-export const REWARD_PER_SCORE = 50;
+/** Shares gifted to the first player who requested a meme, when it gets listed. */
+export const DISCOVERY_SHARES = 3;
 export const MAX_TRADES_KEPT = 200;
 export const CATEGORIES = ['유행어', '챌린지', '짤·영상', '캐릭터', 'AI', '화법', '트렌드', '패러디'] as const;
 
@@ -13,14 +18,16 @@ export type Meme = {
   status: 'listed' | 'delisted'; listedAt: string; misses: number;
 };
 export type Holding = { q: number; cost: number };
-export type Trade = { id: string; m: string; s: 'buy' | 'sell'; q: number; p: number; t: number; r: number };
+export type Trade = { id: string; m: string; s: 'buy' | 'sell' | 'gift'; q: number; p: number; t: number; r: number };
 export type Account = {
   cash: number; holdings: Record<string, Holding>; trades: Trade[];
   rewardDay: string; claimed: string[]; rewardTotal: number;
+  econ?: number; attendDay?: string; streak?: number;
 };
 export type ListingRequest = { id: string; name: string; status: 'pending' | 'listed' | 'rejected'; note: string; createdAt: string; mine?: boolean };
 
-export const freshAccount = (): Account => ({ cash: START_CASH, holdings: {}, trades: [], rewardDay: '', claimed: [], rewardTotal: 0 });
+export const freshAccount = (): Account => ({ cash: START_CASH, holdings: {}, trades: [], rewardDay: '', claimed: [], rewardTotal: 0, econ: ECON_VERSION, attendDay: '', streak: 0 });
+export const needsRestart = (a: Pick<Account, 'econ'>) => (a.econ ?? 1) < ECON_VERSION;
 export const priceFor = (score: number) => Math.max(1, Math.round(score * PRICE_PER_SCORE));
 export const changeOf = (m: Pick<Meme, 'price' | 'prev'>) => (m.prev ? ((m.price - m.prev) / m.prev) * 100 : 0);
 export const koreaDay = (now = Date.now()) => new Date(now + 9 * 3600e3).toISOString().slice(0, 10);
@@ -71,14 +78,34 @@ export function findMeme<T extends Pick<Meme, 'name' | 'keywords' | 'status'>>(m
   return live.find((m) => names(m).includes(q)) ?? (q.length >= 2 ? live.find((m) => names(m).some((n) => n.includes(q))) : undefined);
 }
 
-export function applyReward(account: Account, meme: Pick<Meme, 'id' | 'score'>, now = Date.now()) {
-  const day = koreaDay(now);
+/** First finder of a new meme gets DISCOVERY_SHARES shares at the listing price. Counted as a reward, so it is not investment profit. */
+export function applyDiscoveryGift(account: Account, meme: Pick<Meme, 'id' | 'price'>, giftId: string, now = Date.now()) {
+  if (account.trades.some((t) => t.id === giftId)) return { account, duplicate: true };
+  const next = structuredClone(needsRestart(account) ? freshAccount() : account);
+  const value = DISCOVERY_SHARES * meme.price;
+  const h = next.holdings[meme.id] ?? { q: 0, cost: 0 };
+  next.holdings[meme.id] = { q: h.q + DISCOVERY_SHARES, cost: h.cost + value };
+  next.rewardTotal = (next.rewardTotal || 0) + value;
+  next.trades = [{ id: giftId, m: meme.id, s: 'gift' as const, q: DISCOVERY_SHARES, p: meme.price, t: now, r: 0 }, ...next.trades].slice(0, MAX_TRADES_KEPT);
+  return { account: next, duplicate: false };
+}
+
+/** Where the player stands in the 7-day attendance cycle today. `day` is today's (or the next claim's) day number 1..7. */
+export function attendance(account: Pick<Account, 'attendDay' | 'streak'>, now = Date.now()) {
+  const today = koreaDay(now), yesterday = koreaDay(now - 86400e3);
+  const streak = account.streak ?? 0, last = account.attendDay ?? '';
+  if (last === today) return { claimedToday: true, day: streak, amount: ATTEND_REWARDS[streak - 1] ?? 0 };
+  const day = last === yesterday ? (streak % ATTEND_REWARDS.length) + 1 : 1;
+  return { claimedToday: false, day, amount: ATTEND_REWARDS[day - 1] };
+}
+
+export function applyAttendance(account: Account, now = Date.now()) {
+  const a = attendance(account, now);
+  if (a.claimedToday) return { account, amount: 0, day: a.day, duplicate: true };
   const next = structuredClone(account);
-  if (next.rewardDay !== day) { next.rewardDay = day; next.claimed = []; }
-  if (next.claimed.includes(meme.id)) return { account: next, amount: 0, duplicate: true };
-  const amount = Math.round(meme.score * REWARD_PER_SCORE);
-  next.claimed.push(meme.id);
-  next.cash += amount;
-  next.rewardTotal = (next.rewardTotal || 0) + amount;
-  return { account: next, amount, duplicate: false };
+  next.attendDay = koreaDay(now);
+  next.streak = a.day;
+  next.cash += a.amount;
+  next.rewardTotal = (next.rewardTotal || 0) + a.amount;
+  return { account: next, amount: a.amount, day: a.day, duplicate: false };
 }

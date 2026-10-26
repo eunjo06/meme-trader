@@ -1,6 +1,6 @@
 /** Daily market job: Claude searches the Korean web, then the server applies the game rules to what it reports. */
 import Anthropic from '@anthropic-ai/sdk';
-import {CATEGORIES,findMeme,koreaDay,norm,priceFor,type Meme,type Source} from '../game';
+import {CATEGORIES,DISCOVERY_SHARES,applyDiscoveryGift,findMeme,koreaDay,norm,priceFor,type Meme,type Source} from '../game';
 import type {RequestRow,Store} from './store';
 
 export const MAX_NEW_PER_DAY=5;
@@ -108,12 +108,15 @@ export function applyReport(memes:Meme[],pending:RequestRow[],report:Report,day:
   log.push(`신규 상장 ${name}`);
  }
  const all=[...out,...added];
- type RequestUpdate={id:string;status:'listed'|'rejected';note:string};
+ type RequestUpdate={id:string;status:'listed'|'rejected';note:string;gift?:{userId:string;memeId:string}};
  const requestUpdates=pending.flatMap((r):RequestUpdate[]=>{
   const rep=report.requests.find(x=>x.id===r.id);
   if(!rep)return [];
   const target=rep.memeId?all.find(m=>m.id===rep.memeId):findMeme(all,r.name);
-  if(rep.status==='listed'&&target)return [{id:r.id,status:'listed',note:added.includes(target)?`상장됐어요: ${target.name}`:`이미 상장된 밈이에요: ${target.name}`}];
+  if(rep.status==='listed'&&target){
+   const fresh=added.includes(target);
+   return [{id:r.id,status:'listed',note:fresh?`상장됐어요: ${target.name}${r.userId?` · 첫 발견 선물 ${DISCOVERY_SHARES}주 지급`:''}`:`이미 상장된 밈이에요: ${target.name}`,...(fresh&&r.userId?{gift:{userId:r.userId,memeId:target.id}}:{})}];
+  }
   return [{id:r.id,status:'rejected',note:text(rep.note,80)||'최근 언급을 찾지 못했어요.'}];
  });
  return {memes:all,added,requestUpdates,log};
@@ -127,10 +130,26 @@ export async function runDaily(store:Store,{ask=askClaude,now=Date.now(),force=f
  const report=parseReport(await ask(buildPrompt(memes,pending,day)));
  const {memes:next,requestUpdates,log}=applyReport(memes,pending,report,day);
  await store.saveMemes(next);
- for(const u of requestUpdates)await store.updateRequest(u.id,{status:u.status,note:u.note});
+ for(const u of requestUpdates){
+  await store.updateRequest(u.id,{status:u.status,note:u.note});
+  const meme=u.gift&&next.find(m=>m.id===u.gift!.memeId);
+  if(u.gift&&meme&&await giveDiscoveryGift(store,u.gift.userId,meme,`gift-${u.id}`,now))log.push(`첫 발견 선물 ${meme.name} ${DISCOVERY_SHARES}주`);
+ }
  const top=[...next].filter(m=>m.status==='listed').sort((a,b)=>(b.price-b.prev)/b.prev-(a.price-a.prev)/a.prev)[0];
  const note=text(report.note,200)||`오늘 최고 상승: ${top?.name??'-'}`;
  log.push(`밈 ${next.length}개 시세 반영, 상장 신청 ${requestUpdates.length}건 처리`);
  await store.setState({dataDate:day,note,updatedAt:new Date(now).toISOString(),log});
  return {skipped:false,log};
+}
+
+/** Gift shares to the requester; retries if the account changed underneath (optimistic lock). */
+async function giveDiscoveryGift(store:Store,userId:string,meme:Meme,giftId:string,now:number){
+ for(let i=0;i<3;i++){
+  const row=await store.getAccount(userId);
+  if(!row)return false;
+  const r=applyDiscoveryGift(row.data,meme,giftId,now);
+  if(r.duplicate)return false;
+  if(await store.updateAccount(userId,r.account,row.version))return true;
+ }
+ return false;
 }

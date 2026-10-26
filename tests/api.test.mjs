@@ -6,7 +6,7 @@ const {runDaily}=await import('../lib/server/research.ts');
 const routes={
  market:await import('../app/api/market/route.ts'),me:await import('../app/api/me/route.ts'),trade:await import('../app/api/trade/route.ts'),
  reward:await import('../app/api/reward/route.ts'),requests:await import('../app/api/requests/route.ts'),ranking:await import('../app/api/ranking/route.ts'),
- cron:await import('../app/api/cron/daily/route.ts'),
+ cron:await import('../app/api/cron/daily/route.ts'),attend:await import('../app/api/attend/route.ts'),
 };
 const req=(path,{method='GET',body,token}={})=>new Request('https://x.test'+path,{method,headers:{'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{})},body:body&&JSON.stringify(body)});
 const call=async(fn,r)=>{const res=await fn(r);return {status:res.status,body:await res.json()};};
@@ -23,19 +23,25 @@ test('guest browses; login trades, earns, requests and ranks',async()=>{
  assert.equal((await call(routes.me.GET,req('/api/me',{token:'forged'}))).status,401);
 
  const me=await call(routes.me.GET,req('/api/me',{token:'alice'}));
- assert.equal(me.body.account.cash,1_000_000);assert.equal(me.body.nickname,'앨리스');
+ assert.equal(me.body.account.cash,10_000);assert.equal(me.body.nickname,'앨리스');
+
+ assert.equal((await call(routes.attend.POST,req('/api/attend',{method:'POST'}))).status,401);
+ const att=await call(routes.attend.POST,req('/api/attend',{method:'POST',token:'alice'}));
+ assert.deepEqual([att.body.day,att.body.amount,att.body.account.cash],[1,1000,11_000]);
+ const att2=await call(routes.attend.POST,req('/api/attend',{method:'POST',token:'alice'}));
+ assert.deepEqual([att2.body.duplicate,att2.body.account.cash],[true,11_000]);
 
  const stale=await call(routes.trade.POST,req('/api/trade',{method:'POST',token:'alice',body:{id:crypto.randomUUID(),memeId:'clapcat',side:'buy',quantity:1,price:cat.price+1}}));
  assert.equal(stale.body.code,'PRICE_CHANGED');
  const buy=await call(routes.trade.POST,req('/api/trade',{method:'POST',token:'alice',body:{id:crypto.randomUUID(),memeId:'clapcat',side:'buy',quantity:10,price:cat.price}}));
- assert.equal(buy.status,200);assert.equal(buy.body.account.cash,1_000_000-10*cat.price);
- const tooMuch=await call(routes.trade.POST,req('/api/trade',{method:'POST',token:'alice',body:{id:crypto.randomUUID(),memeId:'clapcat',side:'sell',quantity:11,price:cat.price}}));
+ assert.equal(buy.status,400,'10,000 P buys at most one 7,800 P meme');
+ const buy1=await call(routes.trade.POST,req('/api/trade',{method:'POST',token:'alice',body:{id:crypto.randomUUID(),memeId:'clapcat',side:'buy',quantity:1,price:cat.price}}));
+ assert.equal(buy1.status,200);assert.equal(buy1.body.account.cash,11_000-cat.price);
+ const tooMuch=await call(routes.trade.POST,req('/api/trade',{method:'POST',token:'alice',body:{id:crypto.randomUUID(),memeId:'clapcat',side:'sell',quantity:2,price:cat.price}}));
  assert.equal(tooMuch.status,400);
 
- const guestFind=await call(routes.reward.POST,req('/api/reward',{method:'POST',body:{query:'줴줴이야'}}));
- assert.deepEqual([guestFind.body.found,guestFind.body.login],[true,true]);
- const reward=await call(routes.reward.POST,req('/api/reward',{method:'POST',token:'alice',body:{query:'줴줴이야'}}));
- assert.equal(reward.body.amount,66*50);
+ const find=await call(routes.reward.POST,req('/api/reward',{method:'POST',token:'alice',body:{query:'줴줴이야'}}));
+ assert.deepEqual(find.body,{found:true,memeId:'jwejwe'},'searching a listed meme gives no points');
  assert.equal((await call(routes.reward.POST,req('/api/reward',{method:'POST',token:'alice',body:{query:'없는밈'}}))).body.found,false);
 
  assert.equal((await call(routes.requests.POST,req('/api/requests',{method:'POST',token:'alice',body:{name:'줴줴이야'}}))).status,409,'already listed');
@@ -44,6 +50,15 @@ test('guest browses; login trades, earns, requests and ranks',async()=>{
  const list=await call(routes.requests.GET,req('/api/requests',{token:'alice'}));
  assert.equal(list.body.requests[0].mine,true);assert.equal(list.body.requests[0].userId,undefined,'ids never leave the server');
 
+ // an account from the old 1,000,000 P economy restarts on its next visit and stays off the ranking until then
+ store.tokens.set('old',{id:'u-old',email:'o@x',nickname:'옛날'});
+ await store.createAccount('u-old','옛날',{cash:5_000_000,holdings:{},trades:[{id:'x',m:'clapcat',s:'buy',q:1,p:1,t:0,r:0}],rewardDay:'',claimed:[],rewardTotal:0});
+ const rank0=await call(routes.ranking.GET,req('/api/ranking'));
+ assert.ok(!rank0.body.ranking.some(r=>r.nickname==='옛날'),'old accounts are kept off the ranking');
+ const oldMe=await call(routes.me.GET,req('/api/me',{token:'old'}));
+ assert.deepEqual([oldMe.body.restarted,oldMe.body.account.cash],[true,10_000]);
+ assert.equal((await call(routes.me.GET,req('/api/me',{token:'old'}))).body.restarted,undefined,'restart happens once');
+
  const rank=await call(routes.ranking.GET,req('/api/ranking',{token:'alice'}));
  assert.deepEqual(Object.keys(rank.body.ranking[0]).sort(),['me','nickname','pnl','rank','total']);
  assert.equal(rank.body.ranking[0].me,true);
@@ -51,6 +66,8 @@ test('guest browses; login trades, earns, requests and ranks',async()=>{
 
 test('daily job: cron secret required, research applied, requests resolved, once per day',async()=>{
  const store=new MemoryStore();setStoreForTesting(store);
+ const {freshAccount}=await import('../lib/game.ts');
+ await store.createAccount('u-bob','밥',freshAccount());
  await store.addRequest('두쫀쿠','u-bob');
  const [r]=await store.listRequests(1);
  process.env.CRON_SECRET='s3cret';
@@ -68,6 +85,9 @@ test('daily job: cron secret required, research applied, requests resolved, once
  assert.equal(memes.find(m=>m.id==='clapcat').price,8500);
  assert.equal(memes.find(m=>m.id==='bamti').score,53,'no report → small natural decline');
  assert.equal((await store.listRequests(5))[0].status,'listed');
+ const bob=(await store.getAccount('u-bob')).data;
+ assert.deepEqual(bob.holdings.dujjonku,{q:3,cost:18000},'first finder gets 3 shares at the listing price');
+ assert.match((await store.listRequests(5))[0].note,/3주/);
  assert.equal((await store.getState()).dataDate,'2026-10-27');
  assert.equal((await runDaily(store,{ask:()=>{throw Error('should not run');},now})).skipped,true);
  setStoreForTesting(undefined);

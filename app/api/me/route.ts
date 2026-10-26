@@ -1,9 +1,9 @@
 import {z} from 'zod';
-import {freshAccount} from '@/lib/game';
+import {freshAccount,needsRestart} from '@/lib/game';
 import {getStore} from '@/lib/server/store';
 import {crossSite,currentUser,fail,handle,json} from '@/lib/server/http';
 export const dynamic='force-dynamic';
-/** The logged-in player's account. Created with 1,000,000 P on first visit. */
+/** The logged-in player's account. Created with START_CASH on first visit; accounts from an older economy restart once. */
 export async function GET(request:Request){
  try{
   const user=await currentUser(request);
@@ -11,6 +11,12 @@ export async function GET(request:Request){
   const store=getStore();
   await store.createAccount(user.id,user.nickname,freshAccount());
   const row=(await store.getAccount(user.id))!;
+  if(needsRestart(row.data)){
+   const fresh=freshAccount();
+   if(await store.updateAccount(user.id,fresh,row.version))return json({account:fresh,nickname:row.nickname,restarted:true});
+   const again=(await store.getAccount(user.id))!;
+   return json({account:again.data,nickname:again.nickname});
+  }
   return json({account:row.data,nickname:row.nickname});
  }catch(e){return handle(e,'내 자산을 불러오지 못했어요.');}
 }

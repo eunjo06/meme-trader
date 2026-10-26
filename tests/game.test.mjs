@@ -1,15 +1,16 @@
 import './hooks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-const {freshAccount,applyTrade,applyReward,valuate,findMeme,GameError,START_CASH}=await import('../lib/game.ts');
+const {freshAccount,applyTrade,applyDiscoveryGift,applyAttendance,attendance,needsRestart,valuate,findMeme,GameError,START_CASH,ATTEND_REWARDS}=await import('../lib/game.ts');
 const {applyReport,parseReport}=await import('../lib/server/research.ts');
 const {SEED_MEMES}=await import('../lib/server/seed.ts');
 const meme=(over={})=>({id:'cat',name:'박수 치는 검은 고양이',keywords:['박수 치는 고양이'],price:7800,prev:7800,score:78,status:'listed',history:[{d:'2026-10-26',p:7800}],why:'',sources:[],misses:0,emoji:'👏',category:'짤·영상',desc:'',listedAt:'2026-10-26',...over});
 
 test('buy then sell round-trips cash and records realized profit',()=>{
  const m=meme();
- const b=applyTrade(freshAccount(),m,'buy',10,'t1').account;
- assert.equal(b.cash,START_CASH-78000);
+ const rich={...freshAccount(),cash:1_000_000};
+ const b=applyTrade(rich,m,'buy',10,'t1').account;
+ assert.equal(b.cash,1_000_000-78000);
  const s=applyTrade(b,{...m,price:9000},'sell',4,'t2');
  assert.equal(s.realized,4*9000-31200);
  assert.deepEqual(s.account.holdings.cat,{q:6,cost:78000-31200});
@@ -20,15 +21,15 @@ test('rule violations are player-facing errors',()=>{
  assert.throws(()=>applyTrade(freshAccount(),meme(),'sell',1,'x'),/보유 수량/);
  assert.throws(()=>applyTrade(freshAccount(),meme({status:'delisted'}),'buy',1,'x'),/상장폐지/);
 });
-test('discovery reward: once per meme per Korean day, resets at midnight KST',()=>{
- const t=Date.parse('2026-10-26T14:59:00Z');
- const r1=applyReward(freshAccount(),meme(),t);
- assert.equal(r1.amount,78*50);
- assert.equal(applyReward(r1.account,meme(),t).duplicate,true);
- assert.equal(applyReward(r1.account,meme(),t+120000).amount,78*50);
- assert.equal(valuate(r1.account,[]).pnl,0,'rewards are not investment profit');
-});
-test('finding memes ignores spacing and matches keywords',()=>{
+test('first finder gets 3 shares at the listing price, once, as a reward not profit',()=>{
+ const g=applyDiscoveryGift(freshAccount(),meme({id:'new',price:6000}),'gift-r1');
+ assert.deepEqual(g.account.holdings.new,{q:3,cost:18000});
+ assert.equal(g.account.cash,START_CASH);
+ assert.equal(valuate(g.account,[{id:'new',price:6000}]).pnl,0);
+ assert.equal(valuate(g.account,[{id:'new',price:7000}]).pnl,3000,'price moves after listing are profit');
+ assert.equal(applyDiscoveryGift(g.account,meme({id:'new',price:6000}),'gift-r1').duplicate,true);
+ assert.equal(g.account.trades[0].s,'gift');
+});test('finding memes ignores spacing and matches keywords',()=>{
  assert.equal(findMeme(SEED_MEMES,'줴줴 이야')?.id,'jwejwe');
  assert.equal(findMeme(SEED_MEMES,'박수치는고양이')?.id,'clapcat');
  assert.equal(findMeme(SEED_MEMES,'ㅋ'),undefined);
@@ -59,4 +60,29 @@ test('listing requests: listed only when a real meme backs it',()=>{
  const {requestUpdates}=applyReport([meme()],pending,report,day);
  assert.deepEqual(requestUpdates.map(u=>u.status),['listed','rejected','listed']);
  assert.match(requestUpdates[2].note,/이미 상장/);
+});
+
+test('start with 10,000 P; old-economy accounts restart once',()=>{
+ assert.equal(START_CASH,10_000);
+ assert.equal(freshAccount().cash,10_000);
+ assert.equal(needsRestart(freshAccount()),false);
+ assert.equal(needsRestart({cash:1_000_000,holdings:{},trades:[],rewardDay:'',claimed:[],rewardTotal:0}),true);
+});
+test('attendance: 1,000 → 6,000 then 10,000 on day 7, resets on a missed day, cycles after 7',()=>{
+ assert.deepEqual([...ATTEND_REWARDS],[1000,2000,3000,4000,5000,6000,10000]);
+ const D=86400e3, t0=Date.parse('2026-10-26T03:00:00Z'); // 12:00 KST
+ let acc=freshAccount(), got=[];
+ for(let i=0;i<7;i++){const r=applyAttendance(acc,t0+i*D);got.push([r.day,r.amount]);acc=r.account;}
+ assert.deepEqual(got,[[1,1000],[2,2000],[3,3000],[4,4000],[5,5000],[6,6000],[7,10000]]);
+ assert.equal(acc.cash,10_000+31_000);
+ assert.equal(valuate(acc,[]).pnl,0,'attendance is a reward, not investment profit');
+ const dup=applyAttendance(acc,t0+6*D+3600e3);
+ assert.equal(dup.duplicate,true);assert.equal(dup.account.cash,acc.cash);
+ assert.equal(applyAttendance(acc,t0+7*D).day,1,'after day 7 the cycle starts again');
+ const a3=applyAttendance(applyAttendance(applyAttendance(freshAccount(),t0).account,t0+D).account,t0+2*D).account;
+ assert.deepEqual([attendance(a3,t0+4*D).day,applyAttendance(a3,t0+4*D).amount],[1,1000],'missing a day restarts at day 1');
+ // day boundary is midnight KST: 23:59 and 00:01 KST are consecutive days
+ const late=Date.parse('2026-10-26T14:59:00Z'), early=Date.parse('2026-10-26T15:01:00Z');
+ const r1=applyAttendance(freshAccount(),late);
+ assert.equal(applyAttendance(r1.account,early).day,2);
 });

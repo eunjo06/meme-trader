@@ -1,7 +1,7 @@
 'use client';
 import {useCallback,useEffect,useMemo,useState} from 'react';
 import type {Session} from '@supabase/supabase-js';
-import {START_CASH,changeOf,valuate,type Account,type ListingRequest,type Meme} from '@/lib/game';
+import {ATTEND_REWARDS,DISCOVERY_SHARES,START_CASH,attendance,changeOf,valuate,type Account,type ListingRequest,type Meme} from '@/lib/game';
 import {browserSupabase,oauthProviders} from '@/lib/supabase-browser';
 
 type View='market'|'assets'|'history'|'rank'|'listing';
@@ -48,6 +48,7 @@ export default function Exchange(){
  const [discQ,setDiscQ]=useState(''),[discMsg,setDiscMsg]=useState<{t:string;ok?:boolean;offer?:boolean}|null>(null);
  const [reqName,setReqName]=useState(''),[reqMsg,setReqMsg]=useState<{t:string;ok?:boolean}|null>(null),[requests,setRequests]=useState<ListingRequest[]>([]);
  const [ranking,setRanking]=useState<RankRow[]|null>(null),[loginOpen,setLoginOpen]=useState(false);
+ const [attMsg,setAttMsg]=useState<{t:string;ok?:boolean}|null>(null),[restarted,setRestarted]=useState(false);
 
  const api=useCallback(async(path:string,init:RequestInit={})=>{
   const token=session?.access_token;
@@ -76,7 +77,7 @@ export default function Exchange(){
  useEffect(()=>{
   // eslint-disable-next-line react-hooks/set-state-in-effect -- account follows the session
   if(!session){setAccount(null);setNickname('');return;}
-  api('/api/me').then(r=>{if(r.ok){setAccount(r.data.account);setNickname(r.data.nickname);}});
+  api('/api/me').then(r=>{if(r.ok){setAccount(r.data.account);setNickname(r.data.nickname);setRestarted(!!r.data.restarted);}});
  },[session,api]);
 
  const loadRequests=useCallback(async()=>{const r=await api('/api/requests');if(r.ok)setRequests(r.data.requests);},[api]);
@@ -115,11 +116,19 @@ export default function Exchange(){
   if(!discQ.trim()){setDiscMsg({t:'밈 이름을 적어 주세요.'});return;}
   const r=await api('/api/reward',{method:'POST',body:JSON.stringify({query:discQ})});
   if(!r.ok){setDiscMsg({t:r.data.error??'확인하지 못했어요.'});return;}
-  if(!r.data.found){setDiscMsg({t:'아직 상장되지 않은 밈이에요.',offer:true});return;}
+  if(!r.data.found){setDiscMsg({t:`처음 보는 밈이에요! 상장 신청하고 다음 날 상장되면 ${DISCOVERY_SHARES}주를 선물로 드려요.`,offer:true});return;}
   const m=memes.find(x=>x.id===r.data.memeId);if(m)choose(m.id);
-  if(r.data.login){setDiscMsg({t:`${m?.emoji??''} ${m?.name??''} 발견! 로그인하면 발견 보상을 받을 수 있어요.`});return;}
-  if(r.data.account)setAccount(r.data.account);
-  setDiscMsg(r.data.duplicate?{t:`${m?.name}은(는) 오늘 이미 보상을 받았어요. 내일 다시 찾아보세요.`}:{ok:true,t:`${m?.emoji} ${m?.name} 발견! +${fmt(r.data.amount)} P (화제성 ${Math.round(m?.score??0)}점 × 50)`});
+  setDiscMsg({t:`${m?.emoji??''} ${m?.name??''}은(는) 이미 상장돼 있어요. 아직 없는 밈을 먼저 찾으면 ${DISCOVERY_SHARES}주 선물!`});
+ }
+ async function attend(){
+  if(!session){setLoginOpen(true);return;}
+  if(busy)return;
+  setBusy(true);setAttMsg(null);
+  const r=await api('/api/attend',{method:'POST'});
+  setBusy(false);
+  if(!r.ok){setAttMsg({t:r.data.error??'출석하지 못했어요.'});return;}
+  setAccount(r.data.account);
+  setAttMsg(r.data.duplicate?{t:'오늘은 이미 출석했어요. 내일 또 와요!'}:{ok:true,t:`${r.data.day}일차 출석 완료! +${fmt(r.data.amount)} P${r.data.day===7?' · 7일 연속 달성 🎉':''}`});
  }
  async function requestListing(e:React.FormEvent){
   e.preventDefault();
@@ -143,7 +152,7 @@ export default function Exchange(){
   <div className="tape" aria-hidden="true"><div className="tape-track">{tape.length?<>{tapeItems}{tapeItems}</>:<span className="tape-item">밈 거래소 · 시세 불러오는 중</span>}</div></div>
   <div className="wrap">
    <header className="top">
-    <div className="brand"><h1>밈 거래소</h1><p>요즘 뜨는 밈의 화제성이 곧 가격. 1,000,000 P로 시작해요.</p></div>
+    <div className="brand"><h1>밈 거래소</h1><p>요즘 뜨는 밈의 화제성이 곧 가격. {fmt(START_CASH)} P로 시작하고, 매일 출석하면 더 받아요.</p></div>
     {session?<div style={{display:'grid',gap:8,justifyItems:'end'}}>
      <div className="me"><b>{nickname||'투자자'}</b><button className="linkish" onClick={renameMe}>닉네임 바꾸기</button><button className="linkish" onClick={()=>sb?.auth.signOut()}>로그아웃</button></div>
      <div className="wallet" aria-live="polite">
@@ -151,18 +160,26 @@ export default function Exchange(){
       <div><span>총 자산</span><strong className="num">{p?fmt(p.total):'—'}</strong></div>
       <div><span>수익률</span><strong className={`num ${p?tone(p.pnl):''}`}>{p?signed(p.pnl/START_CASH*100):'—'}</strong></div>
      </div></div>
-    :<button className="login-btn" onClick={()=>setLoginOpen(true)}>로그인 · 가입하고 1,000,000 P 받기</button>}
+    :<button className="login-btn" onClick={()=>setLoginOpen(true)}>로그인 · 가입하고 {fmt(START_CASH)} P 받기</button>}
    </header>
 
    <nav className="tabs" role="tablist" aria-label="화면">
     {tabs.map(([v,label])=><button key={v} role="tab" aria-selected={view===v} onClick={()=>setView(v)}>{label}</button>)}
    </nav>
    {marketError&&<div className="notice">{marketError}</div>}
+   {restarted&&<div className="notice info">포인트 제도가 바뀌어서 {fmt(START_CASH)} P로 새로 시작해요. 이제 매일 출석하면 포인트를 받아요!</div>}
 
    {view==='market'&&<section>
+    {(()=>{const a=account?attendance(account):{claimedToday:false,day:1,amount:ATTEND_REWARDS[0]};return <div className="panel attend">
+     <div className="attend-head"><p><b>출석 보상</b> · 7일 연속 출석하면 마지막 날 {fmt(ATTEND_REWARDS[6])} P! 하루라도 빠지면 1일차부터 다시 시작해요.</p>
+      <button className="btn" onClick={attend} disabled={busy||a.claimedToday}>{!session?'로그인하고 출석하기':a.claimedToday?'오늘 출석 완료':`${a.day}일차 출석 +${fmt(a.amount)} P`}</button></div>
+     <ol className="stamps" aria-label="7일 출석 현황">{ATTEND_REWARDS.map((amt,i)=>{const d=i+1,done=!!account&&(a.claimedToday?d<=a.day:d<a.day),today=!a.claimedToday&&d===a.day;
+      return <li key={d} className={`stamp${done?' done':''}${today?' today':''}${d===7?' big':''}`}><span>{d}일차</span><b className="num">{d===7?'🎁 ':''}{fmt(amt)}</b><i aria-hidden="true">{done?'✓':''}</i></li>;})}</ol>
+     {attMsg&&<div className={`msg ${attMsg.ok?'ok':''}`} role="status">{attMsg.t}</div>}
+    </div>;})()}
     <div className="panel discover">
-     <p><b>발견 보상</b> · 알고 있는 밈 이름을 검색하면 하루 한 번 화제성만큼 포인트를 받아요.</p>
-     <form className="line" onSubmit={discover}><input value={discQ} onChange={e=>setDiscQ(e.target.value)} maxLength={30} placeholder="예: 줴줴이야, 박수 치는 고양이" aria-label="발견 보상을 받을 밈 이름"/><button className="btn" type="submit">찾기</button></form>
+     <p><b>첫 발견 보상</b> · 거래소에 아직 없는 밈을 처음 찾아 상장 신청하면, 상장될 때 그 밈 {DISCOVERY_SHARES}주를 선물로 드려요.</p>
+     <form className="line" onSubmit={discover}><input value={discQ} onChange={e=>setDiscQ(e.target.value)} maxLength={30} placeholder="요즘 뜨는 밈 이름" aria-label="찾을 밈 이름"/><button className="btn" type="submit">찾기</button></form>
      {discMsg&&<div className={`msg ${discMsg.ok?'ok':''}`} role="status" style={{flexBasis:'100%'}}>{discMsg.t}{discMsg.offer&&<button className="btn ghost" style={{padding:'4px 10px',marginLeft:6}} onClick={()=>{setReqName(discQ);setView('listing');}}>상장 신청하기</button>}</div>}
     </div>
     <div className="market">
@@ -210,7 +227,8 @@ export default function Exchange(){
      <div className="panel stat"><span>보유 포인트</span><strong className="num">{account?fmt(account.cash)+' P':'—'}</strong></div>
      <div className="panel stat"><span>밈 평가액</span><strong className="num">{p?fmt(p.value)+' P':'—'}</strong></div>
      <div className="panel stat"><span>투자 손익</span><strong className={`num ${p?tone(p.pnl):''}`}>{p?(p.pnl>0?'+':'')+fmt(p.pnl)+' P':'—'}</strong></div>
-     <div className="panel stat"><span>받은 발견 보상</span><strong className="num">{account?fmt(account.rewardTotal)+' P':'—'}</strong></div>
+     <div className="panel stat"><span>받은 보상 (출석·발견)</span><strong className="num">{account?fmt(account.rewardTotal)+' P':'—'}</strong></div>
+     <div className="panel stat"><span>연속 출석</span><strong className="num">{account?(()=>{const a=attendance(account),alive=a.claimedToday||a.day>1;return `${alive?account.streak??0:0}일째`;})():'—'}</strong></div>
     </div>
     <div className="panel table-wrap"><table><thead><tr><th>밈</th><th>수량</th><th>평균 단가</th><th>현재가</th><th>평가액</th><th>손익</th></tr></thead><tbody>
      {account&&Object.keys(account.holdings).length?Object.entries(account.holdings).map(([id,h])=>{const m=memes.find(x=>x.id===id),v=m?h.q*m.price:0,pr=v-h.cost;
@@ -222,7 +240,7 @@ export default function Exchange(){
    {view==='history'&&<section>{!session?needLogin('거래 내역'):<div className="panel table-wrap"><table><thead><tr><th>날짜</th><th>밈</th><th>구분</th><th>수량</th><th>가격</th><th>금액</th><th>실현 손익</th></tr></thead><tbody>
     {account?.trades.length?account.trades.map(t=>{const m=memes.find(x=>x.id===t.m);return <tr key={t.id}>
      <td className="num">{new Date(t.t).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})}</td><td>{m?.emoji} {m?.name??t.m}</td>
-     <td className={t.s==='buy'?'up':'down'}>{t.s==='buy'?'매수':'매도'}</td><td className="num">{fmt(t.q)}</td><td className="num">{fmt(t.p)}</td><td className="num">{fmt(t.q*t.p)}</td>
+     <td className={t.s==='sell'?'down':t.s==='gift'?'flat':'up'}>{t.s==='buy'?'매수':t.s==='sell'?'매도':'🎁 첫 발견 선물'}</td><td className="num">{fmt(t.q)}</td><td className="num">{fmt(t.p)}</td><td className="num">{fmt(t.q*t.p)}</td>
      <td className={`num ${tone(t.r)}`}>{t.s==='sell'?(t.r>0?'+':'')+fmt(t.r):'—'}</td></tr>;})
     :<tr><td colSpan={7} className="empty">거래 내역이 없어요.</td></tr>}
    </tbody></table></div>}</section>}
@@ -235,7 +253,7 @@ export default function Exchange(){
    {view==='listing'&&<section>
     <div className="listing">
      <div className="panel form"><h2>새 밈 상장 신청</h2>
-      <p>여기 없는 밈을 알고 있다면 이름을 적어 주세요. 다음 날 아침 시세 갱신 때 Claude가 웹에서 실제로 유행 중인지 확인하고 상장 여부를 정해요.</p>
+      <p>여기 없는 밈을 알고 있다면 이름을 적어 주세요. 다음 날 아침 시세 갱신 때 Claude가 웹에서 실제로 유행 중인지 확인하고 가격을 매겨 상장해요. 처음 신청한 사람에게는 그 밈 {DISCOVERY_SHARES}주를 선물로 드려요.</p>
       <form className="line" onSubmit={requestListing}><input value={reqName} onChange={e=>setReqName(e.target.value)} maxLength={30} placeholder="밈 이름 (2~30자)" aria-label="상장 신청할 밈 이름"/><button className="btn" type="submit">신청</button></form>
       {reqMsg&&<div className={`msg ${reqMsg.ok?'ok':'err'}`} role="status">{reqMsg.t}</div>}
      </div>
@@ -289,7 +307,7 @@ function LoginModal({onClose}:{onClose:()=>void}){
      {mode==='signup'&&<label>닉네임 (랭킹에 보여요)<input id="nick" value={nick} onChange={e=>setNick(e.target.value)} maxLength={12} autoComplete="nickname"/></label>}
      <label>이메일<input id="email" type="email" required value={email} onChange={e=>setEmail(e.target.value)} autoComplete="email"/></label>
      <label>비밀번호{mode==='signup'&&' (8자 이상)'}<input id="pw" type="password" required value={pw} onChange={e=>setPw(e.target.value)} autoComplete={mode==='login'?'current-password':'new-password'}/></label>
-     <button className="btn" type="submit" disabled={busy}>{busy?'잠시만요…':mode==='login'?'로그인':'가입하고 1,000,000 P 받기'}</button>
+     <button className="btn" type="submit" disabled={busy}>{busy?'잠시만요…':mode==='login'?'로그인':`가입하고 ${fmt(START_CASH)} P 받기`}</button>
     </form>
     {msg&&<div className={`msg ${msg.ok?'ok':'err'}`} role="status">{msg.t}</div>}
     <button className="linkish" onClick={()=>{setMode(mode==='login'?'signup':'login');setMsg(null);}}>{mode==='login'?'처음이에요 · 회원가입':'이미 가입했어요 · 로그인'}</button>
