@@ -64,33 +64,56 @@ test('guest browses; login trades, earns, requests and ranks',async()=>{
  assert.equal(rank.body.ranking[0].me,true);
 });
 
-test('daily job: cron secret required, research applied, requests resolved, once per day',async()=>{
+test('daily job: cron secret required, research applied, user requests left for the operator, once per day',async()=>{
  const store=new MemoryStore();setStoreForTesting(store);
- const {freshAccount}=await import('../lib/game.ts');
- await store.createAccount('u-bob','밥',freshAccount());
  await store.addRequest('두쫀쿠','u-bob');
- const [r]=await store.listRequests(1);
  process.env.CRON_SECRET='s3cret';
  assert.equal((await routes.cron.GET(req('/api/cron/daily'))).status,401);
  let prompt='';
  const ask=async p=>{prompt=p;return `<result>${JSON.stringify({updates:[{id:'clapcat',score:85,why:'더 퍼짐',evidence:true}],
-  new:[{id:'dujjonku',name:'두쫀쿠',emoji:'🍪',category:'트렌드',desc:'두바이 쫀득 쿠키',keywords:['두바이 쫀득 쿠키'],score:60,why:'신규 상장. 품절 대란',sources:[{t:'뉴스',u:'https://news.example/1'}]}],
-  requests:[{id:r.id,status:'listed',memeId:'dujjonku',note:''}],note:'두쫀쿠 신규 상장'})}</result>`;};
+  new:[{id:'newthing',name:'새유행',emoji:'🍪',category:'트렌드',desc:'설명',keywords:[],score:60,why:'신규 상장.',sources:[{t:'뉴스',u:'https://news.example/1'}]}],
+  requests:[],note:'요약'})}</result>`;};
  const now=Date.parse('2026-10-27T00:00:00Z');
  const out=await runDaily(store,{ask,now});
  assert.equal(out.skipped,false);
- assert.match(prompt,/두쫀쿠/);assert.match(prompt,/clapcat/);
+ assert.doesNotMatch(prompt,/두쫀쿠/,'requests are not sent to Claude');assert.match(prompt,/clapcat/);
  const memes=await store.listMemes();
  assert.equal(memes.length,28);
  assert.equal(memes.find(m=>m.id==='clapcat').price,8500);
  assert.equal(memes.find(m=>m.id==='bamti').score,53,'no report → small natural decline');
- assert.equal((await store.listRequests(5))[0].status,'listed');
- const bob=(await store.getAccount('u-bob')).data;
- assert.deepEqual(bob.holdings.dujjonku,{q:3,cost:18000},'first finder gets 3 shares at the listing price');
- assert.match((await store.listRequests(5))[0].note,/3주/);
+ assert.equal((await store.listRequests(5))[0].status,'pending');
  assert.equal((await store.getState()).dataDate,'2026-10-27');
  assert.equal((await runDaily(store,{ask:()=>{throw Error('should not run');},now})).skipped,true);
  setStoreForTesting(undefined);
+});
+
+test('operator approves or rejects listing requests; others cannot',async()=>{
+ const admin=await import('../app/api/admin/requests/route.ts');
+ const {freshAccount}=await import('../lib/game.ts');
+ const store=new MemoryStore();setStoreForTesting(store);
+ process.env.ADMIN_EMAILS='Boss@x.test, other@x.test';
+ store.tokens.set('boss',{id:'u-boss',email:'boss@x.test',nickname:'운영자'});
+ store.tokens.set('bob',{id:'u-bob',email:'bob@x.test',nickname:'밥'});
+ await store.createAccount('u-bob','밥',freshAccount());
+ assert.equal((await call(routes.requests.POST,req('/api/requests',{method:'POST',token:'bob',body:{name:'두쫀쿠'}}))).status,201);
+ assert.equal((await call(routes.requests.POST,req('/api/requests',{method:'POST',token:'bob',body:{name:'이상한거'}}))).status,201);
+ assert.equal((await call(routes.me.GET,req('/api/me',{token:'boss'}))).body.admin,true);
+ assert.equal((await call(routes.me.GET,req('/api/me',{token:'bob'}))).body.admin,undefined);
+ assert.equal((await call(admin.GET,req('/api/admin/requests',{token:'bob'}))).status,403);
+ const list=await call(admin.GET,req('/api/admin/requests',{token:'boss'}));
+ assert.equal(list.body.requests.length,2);assert.equal(list.body.requests[0].by,'밥');
+ const r1=list.body.requests.find(r=>r.name==='두쫀쿠'),r2=list.body.requests.find(r=>r.name==='이상한거');
+ assert.equal((await call(admin.POST,req('/api/admin/requests',{method:'POST',token:'bob',body:{id:r1.id,action:'approve',meme:{}}}))).status,403);
+ const ok=await call(admin.POST,req('/api/admin/requests',{method:'POST',token:'boss',body:{id:r1.id,action:'approve',meme:{emoji:'🍪',category:'트렌드',desc:'두바이 쫀득 쿠키',score:60}}}));
+ assert.equal(ok.status,200);
+ const meme=(await store.listMemes()).find(m=>m.name==='두쫀쿠');
+ assert.equal(meme.price,6000);assert.equal(meme.status,'listed');
+ assert.deepEqual((await store.getAccount('u-bob')).data.holdings[meme.id],{q:3,cost:18000});
+ assert.equal((await call(admin.POST,req('/api/admin/requests',{method:'POST',token:'boss',body:{id:r1.id,action:'approve',meme:{}}}))).status,409,'only once');
+ assert.equal((await call(admin.POST,req('/api/admin/requests',{method:'POST',token:'boss',body:{id:r2.id,action:'reject',note:'유행 근거 부족'}}))).status,200);
+ const pub=(await call(routes.requests.GET,req('/api/requests'))).body.requests;
+ assert.equal(pub.find(r=>r.name==='이상한거').status,'rejected');assert.match(pub.find(r=>r.name==='두쫀쿠').note,/3주/);
+ delete process.env.ADMIN_EMAILS;setStoreForTesting(undefined);
 });
 
 test('weekly reset: Monday 00:00 KST restarts accounts, last week is frozen at Sunday prices',async()=>{

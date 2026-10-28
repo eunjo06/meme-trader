@@ -1,10 +1,11 @@
 'use client';
 import {useCallback,useEffect,useMemo,useState} from 'react';
 import type {Session} from '@supabase/supabase-js';
-import {ATTEND_REWARDS,ATTEND_WEEK_TOTAL,DISCOVERY_SHARES,START_CASH,attendance,changeOf,valuate,type Account,type ListingRequest,type Meme} from '@/lib/game';
+import {ATTEND_REWARDS,ATTEND_WEEK_TOTAL,CATEGORIES,DISCOVERY_SHARES,START_CASH,attendance,changeOf,valuate,type Account,type ListingRequest,type Meme} from '@/lib/game';
 import {browserSupabase,oauthProviders} from '@/lib/supabase-browser';
 
-type View='market'|'assets'|'history'|'rank'|'listing';
+type View='market'|'assets'|'history'|'rank'|'listing'|'admin';
+type Pending={id:string;name:string;createdAt:string;by:string};
 type State={dataDate:string;note:string;updatedAt:string}|null;
 type RankRow={rank:number;nickname:string;me:boolean;total:number;pnl:number};
 type WeekInfo={start:string;endsAt:string};
@@ -52,6 +53,7 @@ export default function Exchange(){
  const [orderMsg,setOrderMsg]=useState<{t:string;ok?:boolean}|null>(null),[busy,setBusy]=useState(false);
  const [discQ,setDiscQ]=useState(''),[discMsg,setDiscMsg]=useState<{t:string;ok?:boolean;offer?:boolean}|null>(null);
  const [reqName,setReqName]=useState(''),[reqMsg,setReqMsg]=useState<{t:string;ok?:boolean}|null>(null),[requests,setRequests]=useState<ListingRequest[]>([]);
+ const [admin,setAdmin]=useState(false);
  const [ranking,setRanking]=useState<RankRow[]|null>(null),[loginOpen,setLoginOpen]=useState(false);
  const [attMsg,setAttMsg]=useState<{t:string;ok?:boolean}|null>(null),[restarted,setRestarted]=useState<''|'econ'|'week'>('');
  const [week,setWeek]=useState<WeekInfo|null>(null),[lastWeek,setLastWeek]=useState<LastWeek>(null),[now,setNow]=useState(()=>Date.now());
@@ -82,8 +84,8 @@ export default function Exchange(){
  },[sb]);
  useEffect(()=>{
   // eslint-disable-next-line react-hooks/set-state-in-effect -- account follows the session
-  if(!session){setAccount(null);setNickname('');return;}
-  api('/api/me').then(r=>{if(r.ok){setAccount(r.data.account);setNickname(r.data.nickname);setRestarted(r.data.restarted??'');}});
+  if(!session){setAccount(null);setNickname('');setAdmin(false);return;}
+  api('/api/me').then(r=>{if(r.ok){setAccount(r.data.account);setNickname(r.data.nickname);setAdmin(!!r.data.admin);setRestarted(r.data.restarted??'');}});
  },[session,api]);
 
  const loadRequests=useCallback(async()=>{const r=await api('/api/requests');if(r.ok)setRequests(r.data.requests);},[api]);
@@ -123,7 +125,7 @@ export default function Exchange(){
   if(!discQ.trim()){setDiscMsg({t:'밈 이름을 적어 주세요.'});return;}
   const r=await api('/api/reward',{method:'POST',body:JSON.stringify({query:discQ})});
   if(!r.ok){setDiscMsg({t:r.data.error??'확인하지 못했어요.'});return;}
-  if(!r.data.found){setDiscMsg({t:`처음 보는 밈이에요! 상장 신청하고 다음 날 상장되면 ${DISCOVERY_SHARES}주를 선물로 드려요.`,offer:true});return;}
+  if(!r.data.found){setDiscMsg({t:`처음 보는 밈이에요! 상장 신청하고 상장되면 ${DISCOVERY_SHARES}주를 선물로 드려요.`,offer:true});return;}
   const m=memes.find(x=>x.id===r.data.memeId);if(m)choose(m.id);
   setDiscMsg({t:`${m?.emoji??''} ${m?.name??''}은(는) 이미 상장돼 있어요. 아직 없는 밈을 먼저 찾으면 ${DISCOVERY_SHARES}주 선물!`});
  }
@@ -152,7 +154,7 @@ export default function Exchange(){
  }
 
  const tapeItems=tape.map(m=>{const c=changeOf(m);return <span className="tape-item" key={m.id}>{m.emoji} <b>{m.name}</b> <span className="num">{fmt(m.price)}</span> <span className={`num ${tone(c)}`}>{arrow(c)} {Math.abs(c).toFixed(1)}%</span></span>;});
- const tabs:[View,string][]=[['market','시장'],['assets','내 자산'],['history','거래 내역'],['rank','랭킹'],['listing','상장 신청']];
+ const tabs:[View,string][]=[['market','시장'],['assets','내 자산'],['history','거래 내역'],['rank','랭킹'],['listing','상장 신청'],...(admin&&session?[['admin','관리']] as [View,string][]:[])];
  const needLogin=(what:string)=><div className="empty login-hint" style={{justifyItems:'center'}}><span>로그인하면 {what}을(를) 볼 수 있어요.</span><button className="btn" onClick={()=>setLoginOpen(true)}>로그인</button></div>;
 
  return <>
@@ -270,14 +272,14 @@ export default function Exchange(){
    {view==='listing'&&<section>
     <div className="listing">
      <div className="panel form"><h2>새 밈 상장 신청</h2>
-      <p>여기 없는 밈을 알고 있다면 이름을 적어 주세요. 다음 날 아침 시세 갱신 때 Claude가 웹에서 실제로 유행 중인지 확인하고 가격을 매겨 상장해요. 처음 신청한 사람에게는 그 밈 {DISCOVERY_SHARES}주를 선물로 드려요.</p>
+      <p>여기 없는 밈을 알고 있다면 이름을 적어 주세요. 운영자가 실제로 유행 중인지 확인하고 상장해요. 처음 신청한 사람에게는 그 밈 {DISCOVERY_SHARES}주를 선물로 드려요.</p>
       <form className="line" onSubmit={requestListing}><input value={reqName} onChange={e=>setReqName(e.target.value)} maxLength={30} placeholder="밈 이름 (2~30자)" aria-label="상장 신청할 밈 이름"/><button className="btn" type="submit">신청</button></form>
       {reqMsg&&<div className={`msg ${reqMsg.ok?'ok':'err'}`} role="status">{reqMsg.t}</div>}
      </div>
      <div className="panel howto"><h2>시세는 이렇게 정해져요</h2><ol>
       <li>매일 오전 9시쯤 Claude가 기사, 밈 정리 사이트, 숏폼 소식을 검색해요.</li>
       <li>밈마다 화제성 점수(1~100)를 매기고, 점수 × 100이 그날 가격이에요. 하루 변동은 ±30%까지만.</li>
-      <li>새로 뜨는 밈은 상장하고, 신청된 밈도 확인해서 상장하거나 반려해요.</li>
+      <li>새로 뜨는 밈은 Claude가 찾아 상장하고, 유저가 신청한 밈은 운영자가 확인해서 상장하거나 반려해요.</li>
       <li>한동안 아무도 안 쓰는 밈은 상장폐지돼요. 보유 중이면 매도만 할 수 있어요.</li></ol>
       <p>포인트는 게임용이고 현금 가치가 없어요.</p></div>
     </div>
@@ -287,6 +289,8 @@ export default function Exchange(){
      :<tr><td colSpan={4} className="empty">아직 신청된 밈이 없어요.</td></tr>}
     </tbody></table></div>
    </section>}
+
+   {view==='admin'&&admin&&session&&<AdminPanel api={api} onListed={loadMarket}/>}
 
    <footer><span>{state?.dataDate?`시세 기준일 ${state.dataDate} · ${live.length}개 상장${state.note?` · ${state.note}`:''}`:'시세 기준일 —'}</span><span>오르면 빨강, 내리면 파랑 · 가격 단위 P(포인트)</span></footer>
   </div>
@@ -329,6 +333,46 @@ function LoginModal({onClose}:{onClose:()=>void}){
     {msg&&<div className={`msg ${msg.ok?'ok':'err'}`} role="status">{msg.t}</div>}
     <button className="linkish" onClick={()=>{setMode(mode==='login'?'signup':'login');setMsg(null);}}>{mode==='login'?'처음이에요 · 회원가입':'이미 가입했어요 · 로그인'}</button>
    </>}
+  </div>
+ </div>;
+}
+
+type Api=(path:string,init?:RequestInit)=>Promise<{ok:boolean;status:number;data:any}>; // eslint-disable-line @typescript-eslint/no-explicit-any
+function AdminPanel({api,onListed}:{api:Api;onListed:()=>void}){
+ const [rows,setRows]=useState<Pending[]|null>(null),[msg,setMsg]=useState<{t:string;ok?:boolean}|null>(null);
+ const load=useCallback(async()=>{const r=await api('/api/admin/requests');if(r.ok)setRows(r.data.requests);else setMsg({t:r.data.error??'불러오지 못했어요.'});},[api]);
+ // eslint-disable-next-line react-hooks/set-state-in-effect -- load when the tab opens
+ useEffect(()=>{load();},[load]);
+ async function decide(id:string,body:object){
+  const r=await api('/api/admin/requests',{method:'POST',body:JSON.stringify({id,...body})});
+  setMsg({t:r.ok?r.data.message:r.data.error??'처리하지 못했어요.',ok:r.ok});
+  if(r.ok){load();onListed();}
+ }
+ return <section>
+  <div className="panel form"><h2>상장 신청 심사</h2><p>승인하면 바로 시장에 상장되고, 신청자에게 첫 발견 선물 {DISCOVERY_SHARES}주가 지급돼요. 시작 점수 × 100이 상장가예요(30~85).</p>
+   {msg&&<div className={`msg ${msg.ok?'ok':'err'}`} role="status">{msg.t}</div>}</div>
+  {rows===null?<div className="empty">불러오는 중이에요…</div>:!rows.length?<div className="empty">심사 대기 중인 신청이 없어요.</div>:
+   rows.map(r=><AdminRow key={r.id} r={r} decide={decide}/>)}
+ </section>;
+}
+function AdminRow({r,decide}:{r:Pending;decide:(id:string,body:object)=>void}){
+ const [name,setName]=useState(r.name),[emoji,setEmoji]=useState('✨'),[category,setCategory]=useState<string>('유행어'),[desc,setDesc]=useState(''),[score,setScore]=useState('50'),[note,setNote]=useState('');
+ const [busy,setBusy]=useState(false);
+ const go=async(body:object)=>{setBusy(true);await decide(r.id,body);setBusy(false);};
+ const fld={background:'var(--soft)',border:'1px solid var(--line)',borderRadius:7,padding:8,minWidth:0};
+ return <div className="panel form" style={{marginTop:12}}>
+  <h2 style={{fontSize:16}}>{r.name} <span className="chip">{r.by} · {new Date(r.createdAt).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',month:'numeric',day:'numeric',hour:'numeric',minute:'2-digit'})}</span></h2>
+  <div style={{display:'grid',gridTemplateColumns:'64px 1fr 120px 80px',gap:8}}>
+   <input style={fld} value={emoji} onChange={e=>setEmoji(e.target.value)} maxLength={8} aria-label="이모지"/>
+   <input style={fld} value={name} onChange={e=>setName(e.target.value)} maxLength={30} aria-label="상장 이름"/>
+   <select style={fld} value={category} onChange={e=>setCategory(e.target.value)} aria-label="분류">{CATEGORIES.map(c=><option key={c}>{c}</option>)}</select>
+   <input style={fld} value={score} onChange={e=>setScore(e.target.value)} inputMode="numeric" aria-label="시작 점수"/>
+  </div>
+  <input style={fld} value={desc} onChange={e=>setDesc(e.target.value)} maxLength={60} placeholder="한 줄 설명 (60자 이내)" aria-label="설명"/>
+  <div className="line" style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+   <button className="btn" disabled={busy} onClick={()=>go({action:'approve',meme:{name,emoji,category,desc,score:Math.round(Number(score)||50)}})}>승인 · 상장</button>
+   <input style={{...fld,flex:1}} value={note} onChange={e=>setNote(e.target.value)} maxLength={80} placeholder="반려 사유 (비우면 기본 문구)" aria-label="반려 사유"/>
+   <button className="btn ghost" disabled={busy} onClick={()=>go({action:'reject',note})}>반려</button>
   </div>
  </div>;
 }

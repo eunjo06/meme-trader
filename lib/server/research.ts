@@ -129,7 +129,8 @@ export async function runDaily(store:Store,{ask=askClaude,now=Date.now(),force=f
  const day=koreaDay(now),state=await store.getState();
  if(!force&&state?.dataDate===day)return {skipped:true,log:[`${day} 시세는 이미 반영됐어요.`]};
  const memes=await store.listMemes();
- const pending=(await store.listRequests(100)).filter(r=>r.status==='pending').slice(0,10);
+ // User listing requests are approved by hand in the admin tab (lib/server/admin.ts), so the daily job leaves them pending.
+ const pending:RequestRow[]=[];
  const report=parseReport(await ask(buildPrompt(memes,pending,day)));
  const {memes:next,requestUpdates,log}=applyReport(memes,pending,report,day);
  await store.saveMemes(next);
@@ -146,7 +147,7 @@ export async function runDaily(store:Store,{ask=askClaude,now=Date.now(),force=f
 }
 
 /** Gift shares to the requester; retries if the account changed underneath (optimistic lock). */
-async function giveDiscoveryGift(store:Store,userId:string,meme:Meme,memes:Meme[],giftId:string,now:number){
+export async function giveDiscoveryGift(store:Store,userId:string,meme:Meme,memes:Meme[],giftId:string,now:number){
  for(let i=0;i<3;i++){
   const row=await store.getAccount(userId);
   if(!row)return false;

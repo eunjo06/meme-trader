@@ -24,6 +24,6 @@ export async function POST(request:Request){
   if((await store.listRequests(100)).some(r=>r.status==='pending'&&r.nameKey===norm(name)))return fail('이미 심사 대기 중인 밈이에요.',409);
   if(await store.countRequestsSince(user.id,new Date(Date.now()-864e5).toISOString())>=DAILY_LIMIT)return fail(`상장 신청은 하루 ${DAILY_LIMIT}번까지 할 수 있어요.`,429);
   await store.addRequest(name,user.id);
-  return json({ok:true,message:`‘${name}’ 신청 완료. 내일 아침 시세 갱신 때 확인해요.`},201);
+  return json({ok:true,message:`‘${name}’ 신청 완료. 운영자가 확인하고 상장해요.`},201);
  }catch(e){return handle(e,'신청하지 못했어요.');}
 }
