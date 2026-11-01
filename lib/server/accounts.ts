@@ -1,5 +1,5 @@
 /** Loading a player's account always applies the weekly restart first, so every route sees this week's account. */
-import {freshAccount,prevWeekOf,rollover,valuate,weekOf,type Meme} from '../game';
+import {freshAccount,isRanked,prevWeekOf,rollover,valuate,weekOf,type Meme} from '../game';
 import type {AuthUser,Store,WeekResult} from './store';
 
 export async function loadAccount(store:Store,user:AuthUser,memes?:Meme[],now=Date.now()){
@@ -24,8 +24,8 @@ export async function lastWeekResult(store:Store,now=Date.now()):Promise<WeekRes
  const [accounts,memes,state]=await Promise.all([store.listAccounts(1000),store.listMemes(),store.getState()]);
  const pricesAreSundays=!state?.dataDate||state.dataDate<weekOf(now);
  const rows=accounts.flatMap(a=>{
-  if(a.data.week===week&&a.data.trades.length>0){const v=valuate(a.data,memes);return [{userId:a.userId,nickname:a.nickname,total:v.total,pnl:v.pnl}];}
-  if(a.data.lastWeek?.week===week&&a.data.lastWeek.traded)return [{userId:a.userId,nickname:a.nickname,total:a.data.lastWeek.total,pnl:a.data.lastWeek.pnl}];
+  if(a.data.week===week&&isRanked(a.data)){const v=valuate(a.data,memes);return [{userId:a.userId,nickname:a.nickname,total:v.total,pnl:v.pnl}];}
+  if(a.data.lastWeek?.week===week&&(a.data.lastWeek.ranked??a.data.lastWeek.traded))return [{userId:a.userId,nickname:a.nickname,total:a.data.lastWeek.total,pnl:a.data.lastWeek.pnl}];
   return [];
  }).sort((a,b)=>b.total-a.total).map((r,i)=>({rank:i+1,...r}));
  if(!rows.length)return null;

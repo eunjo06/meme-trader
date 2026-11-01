@@ -26,12 +26,16 @@ export type Account = {
   econ?: number; attendDay?: string; streak?: number;
   /** Monday (KST) of the competition week this account belongs to. */
   week?: string;
+  /** Opted into the ranking with the 랭킹 등록 button. Kept across weeks. Missing on older accounts: those that traded count as registered. */
+  ranked?: boolean;
   lastWeek?: WeekScore;
 };
-export type WeekScore = { week: string; total: number; pnl: number; traded: boolean };
+export type WeekScore = { week: string; total: number; pnl: number; traded: boolean; ranked?: boolean };
 export type ListingRequest = { id: string; name: string; status: 'pending' | 'listed' | 'rejected'; note: string; createdAt: string; mine?: boolean };
 
-export const freshAccount = (now = Date.now()): Account => ({ cash: START_CASH, holdings: {}, trades: [], rewardDay: '', claimed: [], rewardTotal: 0, econ: ECON_VERSION, attendDay: '', streak: 0, week: weekOf(now) });
+export const freshAccount = (now = Date.now()): Account => ({ cash: START_CASH, holdings: {}, trades: [], rewardDay: '', claimed: [], rewardTotal: 0, econ: ECON_VERSION, attendDay: '', streak: 0, week: weekOf(now), ranked: false });
+/** Whether the account shows on the ranking. Ranked by total assets — holding without trading is a strategy too. */
+export const isRanked = (a: Pick<Account, 'ranked' | 'trades'>) => a.ranked ?? a.trades.length > 0;
 export const needsRestart = (a: Pick<Account, 'econ'>) => (a.econ ?? 1) < ECON_VERSION;
 export const priceFor = (score: number) => Math.max(1, Math.round(score * PRICE_PER_SCORE));
 export const changeOf = (m: Pick<Meme, 'price' | 'prev'>) => (m.prev ? ((m.price - m.prev) / m.prev) * 100 : 0);
@@ -134,7 +138,7 @@ export function rollover(account: Account, memes: Pick<Meme, 'id' | 'price'>[], 
   if (account.week === week) return { account, reason: null };
   const { total, pnl } = valuate(account, memes);
   const next = freshAccount(now);
-  next.attendDay = account.attendDay ?? ''; next.streak = account.streak ?? 0;
-  next.lastWeek = { week: account.week, total, pnl, traded: account.trades.length > 0 };
+  next.attendDay = account.attendDay ?? ''; next.streak = account.streak ?? 0; next.ranked = isRanked(account);
+  next.lastWeek = { week: account.week, total, pnl, traded: account.trades.length > 0, ranked: isRanked(account) };
   return { account: next, reason: 'week' };
 }

@@ -59,9 +59,19 @@ test('guest browses; login trades, earns, requests and ranks',async()=>{
  assert.deepEqual([oldMe.body.restarted,oldMe.body.account.cash],['econ',10_000]);
  assert.equal((await call(routes.me.GET,req('/api/me',{token:'old'}))).body.restarted,undefined,'restart happens once');
 
+ // trading alone no longer ranks you; 랭킹 등록 does, even without trades
+ store.tokens.set('bob',{id:'u-bob',email:'b@x',nickname:'밥'});
+ await call(routes.me.GET,req('/api/me',{token:'bob'}));
+ const rankA=await call(routes.ranking.GET,req('/api/ranking',{token:'alice'}));
+ assert.equal(rankA.body.ranking.length,0,'nobody registered yet');
+ assert.equal((await call(routes.ranking.POST,req('/api/ranking',{method:'POST'}))).status,401);
+ const join=await call(routes.ranking.POST,req('/api/ranking',{method:'POST',token:'alice'}));
+ assert.deepEqual([join.status,join.body.account.ranked,join.body.duplicate],[200,true,false]);
+ assert.equal((await call(routes.ranking.POST,req('/api/ranking',{method:'POST',token:'alice'}))).body.duplicate,true);
+ await call(routes.ranking.POST,req('/api/ranking',{method:'POST',token:'bob'}));
  const rank=await call(routes.ranking.GET,req('/api/ranking',{token:'alice'}));
  assert.deepEqual(Object.keys(rank.body.ranking[0]).sort(),['me','nickname','pnl','rank','total']);
- assert.equal(rank.body.ranking[0].me,true);
+ assert.deepEqual(rank.body.ranking.map(r=>[r.nickname,r.total,r.me]),[['앨리스',10_500,true],['밥',10_000,false]],'holder without trades ranks by total assets');
 });
 
 test('daily job: cron secret required, research applied, user requests left for the operator, once per day',async()=>{
@@ -126,12 +136,13 @@ test('weekly reset: Monday 00:00 KST restarts accounts, last week is frozen at S
  for(const [id,nick,q] of [['u-a','에이',1],['u-b','비',0]]){
   let acc=applyAttendance(freshAccount(sun),sun).account;
   if(q)acc=applyTrade(acc,cat,'buy',q,'t-'+id,sun).account; else acc=applyTrade(acc,memes.find(m=>m.id==='nyanya'),'buy',3,'t-'+id,sun).account;
+  acc.ranked=true;
   await store.createAccount(id,nick,acc);
  }
  // A logs in after midnight: restarts with 10,000 P, streak kept, Sunday total remembered
  const {row,reason}=await loadAccount(store,{id:'u-a',email:null,nickname:'에이'},memes,mon);
  assert.equal(reason,'week');
- assert.deepEqual([row.data.cash,row.data.trades.length,row.data.week,row.data.streak],[10_000,0,'2026-11-02',1]);
+ assert.deepEqual([row.data.cash,row.data.trades.length,row.data.week,row.data.streak,row.data.ranked],[10_000,0,'2026-11-02',1,true]);
  assert.deepEqual([row.data.lastWeek.week,row.data.lastWeek.total],['2026-10-26',10_500]);
  // Sunday prices still in place (dataDate 2026-10-26 < Monday) → result is computed and saved
  const r1=await lastWeekResult(store,mon);

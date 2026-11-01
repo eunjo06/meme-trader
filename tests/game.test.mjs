@@ -1,7 +1,7 @@
 import './hooks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-const {freshAccount,applyTrade,applyDiscoveryGift,applyAttendance,attendance,needsRestart,valuate,findMeme,GameError,START_CASH,ATTEND_REWARDS,ATTEND_WEEK_TOTAL,weekOf,weekEndsAt,prevWeekOf,rollover}=await import('../lib/game.ts');
+const {freshAccount,applyTrade,applyDiscoveryGift,applyAttendance,attendance,needsRestart,valuate,findMeme,GameError,START_CASH,ATTEND_REWARDS,ATTEND_WEEK_TOTAL,weekOf,weekEndsAt,prevWeekOf,rollover,isRanked}=await import('../lib/game.ts');
 const {applyReport,parseReport}=await import('../lib/server/research.ts');
 const {SEED_MEMES}=await import('../lib/server/seed.ts');
 const meme=(over={})=>({id:'cat',name:'박수 치는 검은 고양이',keywords:['박수 치는 고양이'],price:7800,prev:7800,score:78,status:'listed',history:[{d:'2026-10-26',p:7800}],why:'',sources:[],misses:0,emoji:'👏',category:'짤·영상',desc:'',listedAt:'2026-10-26',...over});
@@ -102,6 +102,9 @@ test('rollover: same week untouched, new week restarts, missing stamp joins this
  const next=rollover({...a,cash:50_000,streak:4,attendDay:'2026-10-28'},[],t+7*864e5);
  assert.equal(next.reason,'week');
  assert.deepEqual([next.account.cash,next.account.streak,next.account.lastWeek.total,next.account.lastWeek.traded],[10_000,4,50_000,false]);
+ assert.equal(isRanked(a),false,'new accounts start unregistered');
+ assert.equal(isRanked({trades:[{}]}),true,'older accounts that traded stay ranked');
+ assert.equal(rollover({...a,ranked:true},[],t+7*864e5).account.ranked,true,'registration carries over');
  const {week,...noStamp}=a;
  assert.deepEqual([rollover(noStamp,[],t).reason,rollover(noStamp,[],t).account.week,rollover(noStamp,[],t).account.cash],[null,week,10_000]);
 });

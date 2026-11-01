@@ -1,7 +1,7 @@
 'use client';
 import {useCallback,useEffect,useMemo,useState} from 'react';
 import type {Session} from '@supabase/supabase-js';
-import {ATTEND_REWARDS,ATTEND_WEEK_TOTAL,CATEGORIES,DISCOVERY_SHARES,START_CASH,attendance,changeOf,valuate,type Account,type ListingRequest,type Meme} from '@/lib/game';
+import {ATTEND_REWARDS,ATTEND_WEEK_TOTAL,CATEGORIES,DISCOVERY_SHARES,START_CASH,attendance,changeOf,isRanked,valuate,type Account,type ListingRequest,type Meme} from '@/lib/game';
 import {browserSupabase,oauthProviders} from '@/lib/supabase-browser';
 
 type View='market'|'assets'|'history'|'rank'|'listing'|'admin';
@@ -128,6 +128,14 @@ export default function Exchange(){
   if(!r.data.found){setDiscMsg({t:`처음 보는 밈이에요! 상장 신청하고 상장되면 ${DISCOVERY_SHARES}주를 선물로 드려요.`,offer:true});return;}
   const m=memes.find(x=>x.id===r.data.memeId);if(m)choose(m.id);
   setDiscMsg({t:`${m?.emoji??''} ${m?.name??''}은(는) 이미 상장돼 있어요. 아직 없는 밈을 먼저 찾으면 ${DISCOVERY_SHARES}주 선물!`});
+ }
+ async function joinRanking(){
+  if(busy)return;
+  if(!session){setLoginOpen(true);return;}
+  setBusy(true);
+  const r=await api('/api/ranking',{method:'POST'});
+  setBusy(false);
+  if(r.ok){setAccount(r.data.account);loadRanking();}
  }
  async function attend(){
   if(!session){setLoginOpen(true);return;}
@@ -260,12 +268,14 @@ export default function Exchange(){
      <div><b>이번 주 랭킹</b><span>{week?`${mmdd(week.start)}(월) ~ ${mmdd(addDays(week.start,6))}(일)`:'월요일 ~ 일요일'}</span></div>
      <div className="prize">일요일 마감 1위에게 <b>바나나우유 🍌🥛</b></div>
      <div className="countdown">{week?<>마감까지 <b className="num">{left(week.endsAt,now)}</b></>:'—'}</div>
-     <p>매주 월요일 0시에 모두 {fmt(START_CASH)} P로 새로 시작해요. 같은 출발선이라 총 자산 순위가 곧 이번 주 성적이에요.</p>
+     <p>매주 월요일 0시에 모두 {fmt(START_CASH)} P로 새로 시작해요. 같은 출발선이라 총 자산 순위가 곧 이번 주 성적이에요. 거래 없이 들고만 있어도 괜찮아요.</p>
     </div>
+    {!(account&&isRanked(account))&&<div className="panel attend"><div className="attend-head"><p><b>랭킹 등록</b> · 등록해야 순위에 올라가요. 한 번 등록하면 다음 주에도 계속 참가해요.</p>
+     <button className="btn" onClick={joinRanking} disabled={busy}>{session?'랭킹 등록하기':'로그인하고 랭킹 등록'}</button></div></div>}
     {lastWeek&&lastWeek.top.length>0&&<div className="panel last-week"><b>지난주 결과 ({mmdd(lastWeek.week)}~{mmdd(addDays(lastWeek.week,6))})</b>
      <ol>{lastWeek.top.map(r=><li key={r.rank}><span>{['🥇','🥈','🥉'][r.rank-1]}</span>{r.nickname}{r.me&&<> <span className="chip">나</span></>}<b className="num">{fmt(r.total)} P</b>{r.rank===1&&<span className="chip hot">🍌 바나나우유</span>}</li>)}</ol></div>}
     <div className="panel table-wrap"><table><thead><tr><th>순위</th><th>투자자</th><th>총 자산</th><th>수익률</th></tr></thead><tbody>
-    {!ranking?<tr><td colSpan={4} className="empty">불러오는 중…</td></tr>:!ranking.length?<tr><td colSpan={4} className="empty">이번 주 순위가 아직 없어요. 첫 거래를 하면 올라가요.</td></tr>:
+    {!ranking?<tr><td colSpan={4} className="empty">불러오는 중…</td></tr>:!ranking.length?<tr><td colSpan={4} className="empty">이번 주 순위가 아직 없어요. 랭킹 등록을 누르면 올라가요.</td></tr>:
     ranking.map(r=><tr key={r.rank}><td className="num">{r.rank}</td><td>{r.nickname}{r.me&&<> <span className="chip">나</span></>}</td><td className="num">{fmt(r.total)} P</td><td className={`num ${tone(r.pnl)}`}>{signed(r.pnl/START_CASH*100)}</td></tr>)}
    </tbody></table></div></section>}
 
