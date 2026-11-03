@@ -70,7 +70,7 @@ test('guest browses; login trades, earns, requests and ranks',async()=>{
  assert.equal((await call(routes.ranking.POST,req('/api/ranking',{method:'POST',token:'alice'}))).body.duplicate,true);
  await call(routes.ranking.POST,req('/api/ranking',{method:'POST',token:'bob'}));
  const rank=await call(routes.ranking.GET,req('/api/ranking',{token:'alice'}));
- assert.deepEqual(Object.keys(rank.body.ranking[0]).sort(),['me','nickname','pnl','rank','total']);
+ assert.deepEqual(Object.keys(rank.body.ranking[0]).sort(),['bot','me','nickname','pnl','rank','total']);
  assert.deepEqual(rank.body.ranking.map(r=>[r.nickname,r.total,r.me]),[['앨리스',10_500,true],['밥',10_000,false]],'holder without trades ranks by total assets');
 });
 
@@ -90,9 +90,10 @@ test('daily job: cron secret required, research applied, user requests left for 
  const memes=await store.listMemes();
  assert.equal(memes.length,28);
  assert.equal(memes.find(m=>m.id==='clapcat').price,8500);
- assert.equal(memes.find(m=>m.id==='bamti').score,53,'no report → small natural decline');
+ assert.equal(memes.find(m=>m.id==='bamti').score,56,'no report → small natural decline');
  assert.equal((await store.listRequests(5))[0].status,'pending');
- assert.equal((await store.getState()).dataDate,'2026-10-27');
+ assert.equal((await store.getState()).dataDate,'2026-10-27#0','09:00 KST is the morning update');
+ assert.equal((await store.getBots()).bots.length,3,'AI competitors moved after the update');
  assert.equal((await runDaily(store,{ask:()=>{throw Error('should not run');},now})).skipped,true);
  setStoreForTesting(undefined);
 });

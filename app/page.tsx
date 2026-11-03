@@ -1,15 +1,20 @@
 'use client';
 import {useCallback,useEffect,useMemo,useState} from 'react';
 import type {Session} from '@supabase/supabase-js';
-import {ATTEND_REWARDS,ATTEND_WEEK_TOTAL,CATEGORIES,DISCOVERY_SHARES,START_CASH,attendance,changeOf,isRanked,valuate,type Account,type ListingRequest,type Meme} from '@/lib/game';
+import {ATTEND_REWARDS,ATTEND_WEEK_TOTAL,CATEGORIES,DISCOVERY_SHARES,PICK_BONUS,START_CASH,weekOf,attendance,changeOf,isRanked,valuate,type Account,type ListingRequest,type Meme} from '@/lib/game';
 import {browserSupabase,oauthProviders} from '@/lib/supabase-browser';
 
-type View='market'|'assets'|'history'|'rank'|'listing'|'admin';
+type View='market'|'pick'|'assets'|'history'|'rank'|'listing'|'admin';
 type Pending={id:string;name:string;createdAt:string;by:string};
 type State={dataDate:string;note:string;updatedAt:string}|null;
-type RankRow={rank:number;nickname:string;me:boolean;total:number;pnl:number};
+type RankRow={rank:number;nickname:string;me:boolean;bot?:boolean;total:number;pnl:number};
+type BotInfo={name:string;emoji:string;style:string};
+type PickBoard={week:string;closesAt:string;open:boolean;gains:{id:string;start:number;end:number;pct:number}[];counts:Record<string,number>;bots:{name:string;emoji:string;memeId:string|null}[];mine:string|null;myResult:{week:string;memeId:string;winners:string[];hit:boolean;bonus:number}|null;lastWeek:{week:string;winners:string[]}};
 type WeekInfo={start:string;endsAt:string};
-type LastWeek={week:string;top:{rank:number;nickname:string;total:number;me:boolean}[]}|null;
+type LastWeek={week:string;top:{rank:number;nickname:string;total:number;me:boolean;bot?:boolean;prize?:boolean}[]}|null;
+const SLOT_LABEL=['아침','오후','저녁'];
+/** '2026-11-04#1' → '11/04 오후' */
+const slotLabel=(k:string)=>{const [d,s]=k.split('#');return `${d.slice(5).replace('-','/')}${s!==undefined?' '+(SLOT_LABEL[Number(s)]??''):''}`;};
 const mmdd=(d:string)=>d.slice(5).replace('-','/');
 const addDays=(d:string,n:number)=>new Date(Date.parse(d+'T00:00:00Z')+n*864e5).toISOString().slice(0,10);
 function left(endsAt:string,now:number){const ms=Math.max(0,Date.parse(endsAt)-now),d=Math.floor(ms/864e5),h=Math.floor(ms%864e5/36e5),m=Math.floor(ms%36e5/6e4);return d>0?`${d}일 ${h}시간`:h>0?`${h}시간 ${m}분`:`${m}분`;}
@@ -56,6 +61,7 @@ export default function Exchange(){
  const [admin,setAdmin]=useState(false);
  const [ranking,setRanking]=useState<RankRow[]|null>(null),[loginOpen,setLoginOpen]=useState(false);
  const [attMsg,setAttMsg]=useState<{t:string;ok?:boolean}|null>(null),[restarted,setRestarted]=useState<''|'econ'|'week'>('');
+ const [bots,setBots]=useState<BotInfo[]>([]),[board,setBoard]=useState<PickBoard|null>(null),[pickMsg,setPickMsg]=useState<{t:string;ok?:boolean}|null>(null);
  const [week,setWeek]=useState<WeekInfo|null>(null),[lastWeek,setLastWeek]=useState<LastWeek>(null),[now,setNow]=useState(()=>Date.now());
 
  const api=useCallback(async(path:string,init:RequestInit={})=>{
@@ -89,11 +95,12 @@ export default function Exchange(){
  },[session,api]);
 
  const loadRequests=useCallback(async()=>{const r=await api('/api/requests');if(r.ok)setRequests(r.data.requests);},[api]);
- const loadRanking=useCallback(async()=>{const r=await api('/api/ranking');if(r.ok){setRanking(r.data.ranking);setWeek(r.data.week);setLastWeek(r.data.lastWeek);}},[api]);
+ const loadRanking=useCallback(async()=>{const r=await api('/api/ranking');if(r.ok){setRanking(r.data.ranking);setWeek(r.data.week);setLastWeek(r.data.lastWeek);setBots(r.data.bots??[]);}},[api]);
+ const loadBoard=useCallback(async()=>{const r=await api('/api/pick');if(r.ok)setBoard(r.data);},[api]);
  useEffect(()=>{const t=setInterval(()=>setNow(Date.now()),30000);return()=>clearInterval(t);},[]);
  useEffect(()=>{
   // eslint-disable-next-line react-hooks/set-state-in-effect -- tab data loads when the tab opens
-  if(view==='listing')loadRequests();if(view==='rank')loadRanking();},[view,loadRequests,loadRanking]);
+  if(view==='listing')loadRequests();if(view==='rank')loadRanking();if(view==='pick')loadBoard();},[view,loadRequests,loadRanking,loadBoard]);
 
  const live=memes.filter(m=>m.status==='listed');
  const current=memes.find(m=>m.id===selected)??[...live].sort((a,b)=>b.score-a.score)[0];
@@ -137,6 +144,16 @@ export default function Exchange(){
   setBusy(false);
   if(r.ok){setAccount(r.data.account);loadRanking();}
  }
+ async function pickMeme(id:string){
+  if(!session){setLoginOpen(true);return;}
+  if(busy)return;
+  setBusy(true);setPickMsg(null);
+  const r=await api('/api/pick',{method:'POST',body:JSON.stringify({memeId:id})});
+  setBusy(false);
+  if(!r.ok){setPickMsg({t:r.data.error??'픽을 저장하지 못했어요.'});return;}
+  setAccount(r.data.account);const m=memes.find(x=>x.id===id);
+  setPickMsg({ok:true,t:`${m?.emoji??''} ${m?.name??''}(으)로 픽했어요! 수요일 밤 12시 전까지는 바꿀 수 있어요.`});loadBoard();
+ }
  async function attend(){
   if(!session){setLoginOpen(true);return;}
   if(busy)return;
@@ -162,7 +179,7 @@ export default function Exchange(){
  }
 
  const tapeItems=tape.map(m=>{const c=changeOf(m);return <span className="tape-item" key={m.id}>{m.emoji} <b>{m.name}</b> <span className="num">{fmt(m.price)}</span> <span className={`num ${tone(c)}`}>{arrow(c)} {Math.abs(c).toFixed(1)}%</span></span>;});
- const tabs:[View,string][]=[['market','시장'],['assets','내 자산'],['history','거래 내역'],['rank','랭킹'],['listing','상장 신청'],...(admin&&session?[['admin','관리']] as [View,string][]:[])];
+ const tabs:[View,string][]=[['market','시장'],['pick','🎯 주간 픽'],['assets','내 자산'],['history','거래 내역'],['rank','랭킹'],['listing','상장 신청'],...(admin&&session?[['admin','관리']] as [View,string][]:[])];
  const needLogin=(what:string)=><div className="empty login-hint" style={{justifyItems:'center'}}><span>로그인하면 {what}을(를) 볼 수 있어요.</span><button className="btn" onClick={()=>setLoginOpen(true)}>로그인</button></div>;
 
  return <>
@@ -185,7 +202,7 @@ export default function Exchange(){
    </nav>
    {marketError&&<div className="notice">{marketError}</div>}
    {restarted==='econ'&&<div className="notice info">포인트 제도가 바뀌어서 {fmt(START_CASH)} P로 새로 시작해요. 이제 매일 출석하면 포인트를 받아요!</div>}
-   {restarted==='week'&&<div className="notice info">새 주가 시작돼서 모두 {fmt(START_CASH)} P로 새 출발해요.{account?.lastWeek?` 지난주 최종 총 자산은 ${fmt(account.lastWeek.total)} P였어요.`:''} 출석 연속 기록은 그대로예요.</div>}
+   {restarted==='week'&&<div className="notice info">새 주가 시작돼서 모두 {fmt(START_CASH)} P로 새 출발해요.{account?.lastWeek?` 지난주 최종 총 자산은 ${fmt(account.lastWeek.total)} P였어요.`:''} 출석 연속 기록은 그대로예요.{account?.pickResult?.week===account?.lastWeek?.week&&account?.pickResult?(account.pickResult.hit?` 🎯 주간 픽 적중! +${fmt(account.pickResult.bonus)} P를 받았어요.`:' 지난주 주간 픽은 아쉽게 빗나갔어요.'):''}</div>}
 
    {view==='market'&&<section>
     {(()=>{const a=account?attendance(account):{claimedToday:false,day:1,amount:ATTEND_REWARDS[0]};return <div className="panel attend">
@@ -195,6 +212,8 @@ export default function Exchange(){
       return <li key={d} className={`stamp${done?' done':''}${today?' today':''}${d===7?' big':''}`}><span>{d}일차</span><b className="num">{d===7?'🎁 ':''}{fmt(amt)}</b><i aria-hidden="true">{done?'✓':''}</i></li>;})}</ol>
      {attMsg&&<div className={`msg ${attMsg.ok?'ok':''}`} role="status">{attMsg.t}</div>}
     </div>;})()}
+    <div className="panel attend"><div className="attend-head"><p><b>🎯 주간 픽</b> · 이번 주 가장 많이 오를 밈을 맞히면 다음 주에 +{fmt(PICK_BONUS)} P! AI 경쟁자 3명도 같이 맞혀요.</p>
+     <button className="btn ghost" onClick={()=>setView('pick')}>{account?.pick?.week===weekOf(now)&&account?.pick?(()=>{const m=memes.find(x=>x.id===account.pick!.memeId);return `내 픽: ${m?.emoji??''} ${m?.name??''}`;})():'픽하러 가기'}</button></div></div>
     <div className="panel discover">
      <p><b>첫 발견 보상</b> · 거래소에 아직 없는 밈을 처음 찾아 상장 신청하면, 상장될 때 그 밈 {DISCOVERY_SHARES}주를 선물로 드려요.</p>
      <form className="line" onSubmit={discover}><input value={discQ} onChange={e=>setDiscQ(e.target.value)} maxLength={30} placeholder="요즘 뜨는 밈 이름" aria-label="찾을 밈 이름"/><button className="btn" type="submit">찾기</button></form>
@@ -219,10 +238,10 @@ export default function Exchange(){
       {!current?<div className="empty">왼쪽에서 밈을 고르면 차트와 주문창이 나와요.</div>:(()=>{const c=changeOf(current),delisted=current.status==='delisted';return <>
        <div className="d-head"><span className="emo">{current.emoji}</span><div><h2>{current.name}</h2>
         <div className="chips"><span className="chip">{current.category}</span>{current.score>=70&&<span className="chip hot">급등 화제</span>}{delisted&&<span className="chip off">상장폐지 · 매도만 가능</span>}<span className="chip">화제성 {Math.round(current.score)}점</span></div></div></div>
-       <div className="quote"><span className="big num">{fmt(current.price)} P</span><span className={`chg num ${tone(c)}`}>{arrow(c)} {fmt(Math.abs(current.price-current.prev))} ({signed(c)})</span><span className="flat" style={{fontSize:13}}>전일 대비</span></div>
+       <div className="quote"><span className="big num">{fmt(current.price)} P</span><span className={`chg num ${tone(c)}`}>{arrow(c)} {fmt(Math.abs(current.price-current.prev))} ({signed(c)})</span><span className="flat" style={{fontSize:13}}>직전 시세 대비</span></div>
        <p className="desc">{current.desc}</p>
        <Chart m={current}/>
-       <div className="why"><h3>오늘의 재료</h3><p>{current.why||'아직 분석 메모가 없어요.'}</p>
+       <div className="why"><h3>최근 재료</h3><p>{current.why||'아직 분석 메모가 없어요.'}</p>
         {current.sources.length>0&&<ul>{current.sources.filter(s=>s.u.startsWith('https://')).slice(0,3).map(s=><li key={s.u}><a href={s.u} target="_blank" rel="noopener noreferrer">{s.t||s.u}</a></li>)}</ul>}</div>
        <div className="order">
         <div className="side" role="group" aria-label="주문 구분">
@@ -236,6 +255,39 @@ export default function Exchange(){
         <button className={`go ${effSide}`} disabled={busy||q<1} onClick={order}>{!session?'로그인하고 거래하기':busy?'처리 중…':effSide==='buy'?'매수하기':'매도하기'}</button>
         <div className={`msg ${orderMsg?(orderMsg.ok?'ok':'err'):''}`} role="status">{orderMsg?.t??(holding?`보유 ${fmt(holding.q)}개 · 평균 ${fmt(holding.cost/holding.q)} P`:'')}</div>
        </div></>;})()}
+     </div>
+    </div>
+   </section>}
+
+   {view==='pick'&&<section>
+    <div className="panel week-banner">
+     <div><b>🎯 이번 주 1등 밈 맞히기</b><span>{board?`${mmdd(board.week)}(월) ~ ${mmdd(addDays(board.week,6))}(일)`:'월요일 ~ 일요일'}</span></div>
+     <div className="countdown">{board?(board.open?<>픽 마감까지 <b className="num">{left(board.closesAt,now)}</b></>:'픽 마감 · 일요일 결과 발표'):'—'}</div>
+     <div className="prize">월요일 시작가 → 일요일 마지막 가격, <b>가장 많이 오른 밈</b>을 맞히면 다음 주에 <b>+{fmt(PICK_BONUS)} P</b></div>
+     <p>한 주에 하나만 고를 수 있고, 수요일 밤 12시까지는 바꿀 수 있어요. 산 밈이 아니어도 돼요. 공동 1위면 모두 정답이에요.</p>
+    </div>
+    {board?.myResult&&<div className={`notice ${board.myResult.hit?'info':''}`}>지난주 내 픽 {(()=>{const m=memes.find(x=>x.id===board.myResult!.memeId);return `${m?.emoji??''} ${m?.name??board.myResult!.memeId}`;})()} → {board.myResult.hit?`🎯 적중! +${fmt(board.myResult.bonus)} P 받았어요.`:'아쉽게 빗나갔어요.'}</div>}
+    {board&&board.lastWeek.winners.length>0&&<div className="panel last-week"><b>지난주 1등 밈</b><ol>{board.lastWeek.winners.map(id=>{const m=memes.find(x=>x.id===id);return <li key={id}><span>🏆</span>{m?.emoji} {m?.name??id}</li>;})}</ol></div>}
+    <div className="market">
+     <div className="panel">
+      <div className="list-head"><b style={{padding:'4px 2px'}}>{board?.open?'밈을 골라 주세요':'이번 주 픽은 마감됐어요'}</b></div>
+      {pickMsg&&<div className={`msg ${pickMsg.ok?'ok':'err'}`} role="status" style={{padding:'0 14px'}}>{pickMsg.t}</div>}
+      <div className="rows">{!board?<div className="empty">불러오는 중이에요…</div>:[...live].sort((a,b)=>b.score-a.score).map(m=>{
+       const g=board.gains.find(x=>x.id===m.id),mine=board.mine===m.id,n=board.counts[m.id]??0,bp=board.bots.filter(b=>b.memeId===m.id);
+       return <button key={m.id} className="row" aria-current={mine} disabled={busy||!board.open} onClick={()=>pickMeme(m.id)}>
+        <span className="emo">{m.emoji}</span>
+        <span className="name"><strong>{m.name}{mine&&' ✅'}</strong><small>{n?`${n}명 픽`:'아직 픽 없음'}{bp.length?` · ${bp.map(b=>b.emoji).join('')} AI 픽`:''}</small></span>
+        <span className="px"><strong className="num">{fmt(m.price)}</strong><small className={`num ${tone(g?.pct??0)}`}>이번 주 {signed(g?.pct??0)}</small></span>
+        <Spark hist={m.history.slice(-8)}/></button>;})}</div>
+     </div>
+     <div className="panel detail">
+      <h2 style={{fontSize:17,margin:'0 0 10px'}}>📈 이번 주 상승률 TOP 5 (실시간)</h2>
+      {!board?<div className="empty">불러오는 중이에요…</div>:!board.gains.length?<div className="empty">아직 이번 주 시세가 없어요.</div>:
+      <ol style={{margin:0,paddingLeft:20,display:'grid',gap:8}}>{board.gains.slice(0,5).map(g=>{const m=memes.find(x=>x.id===g.id);return <li key={g.id}>{m?.emoji} <b>{m?.name??g.id}</b> <span className={`num ${tone(g.pct)}`}>{signed(g.pct)}</span> <small style={{color:'var(--muted)'}}>{fmt(g.start)} → {fmt(g.end)}</small></li>;})}</ol>}
+      <h2 style={{fontSize:17,margin:'20px 0 10px'}}>🤖 AI 경쟁자들의 픽</h2>
+      {!board?.bots.length?<div className="empty">첫 시세 업데이트 뒤에 AI가 픽해요.</div>:
+      <ul style={{margin:0,paddingLeft:0,listStyle:'none',display:'grid',gap:8}}>{board.bots.map(b=>{const m=memes.find(x=>x.id===b.memeId);return <li key={b.name}>{b.emoji} <b>{b.name}</b> → {m?`${m.emoji} ${m.name}`:'고민 중…'}</li>;})}</ul>}
+      <p style={{color:'var(--muted)',fontSize:13,marginTop:16}}>시세는 하루 3번 바뀌어요. 지금 1등이 일요일까지 1등이라는 보장은 없어요!</p>
      </div>
     </div>
    </section>}
@@ -266,17 +318,19 @@ export default function Exchange(){
    {view==='rank'&&<section>
     <div className="panel week-banner">
      <div><b>이번 주 랭킹</b><span>{week?`${mmdd(week.start)}(월) ~ ${mmdd(addDays(week.start,6))}(일)`:'월요일 ~ 일요일'}</span></div>
-     <div className="prize">일요일 마감 1위에게 <b>바나나우유 🍌🥛</b></div>
+     <div className="prize">일요일 마감 사람 1위에게 <b>바나나우유 🍌🥛</b> · AI 경쟁자를 이겨 보세요!</div>
      <div className="countdown">{week?<>마감까지 <b className="num">{left(week.endsAt,now)}</b></>:'—'}</div>
      <p>매주 월요일 0시에 모두 {fmt(START_CASH)} P로 새로 시작해요. 같은 출발선이라 총 자산 순위가 곧 이번 주 성적이에요. 거래 없이 들고만 있어도 괜찮아요.</p>
     </div>
     {!(account&&isRanked(account))&&<div className="panel attend"><div className="attend-head"><p><b>랭킹 등록</b> · 등록해야 순위에 올라가요. 한 번 등록하면 다음 주에도 계속 참가해요.</p>
      <button className="btn" onClick={joinRanking} disabled={busy}>{session?'랭킹 등록하기':'로그인하고 랭킹 등록'}</button></div></div>}
+    {bots.length>0&&<div className="panel last-week"><b>🤖 AI 경쟁자</b><ol>{bots.map(b=><li key={b.name}><span>{b.emoji}</span><b style={{marginLeft:0}}>{b.name}</b><span style={{color:'var(--muted)'}}>{b.style}</span></li>)}</ol>
+     <p style={{margin:'8px 0 0',color:'var(--muted)',fontSize:13}}>사람과 똑같이 매주 {fmt(START_CASH)} P로 시작하고, 출석 보상도 받고, 시세가 바뀔 때마다(하루 3번) 거래해요. 바나나우유는 사람만 받아요.</p></div>}
     {lastWeek&&lastWeek.top.length>0&&<div className="panel last-week"><b>지난주 결과 ({mmdd(lastWeek.week)}~{mmdd(addDays(lastWeek.week,6))})</b>
-     <ol>{lastWeek.top.map(r=><li key={r.rank}><span>{['🥇','🥈','🥉'][r.rank-1]}</span>{r.nickname}{r.me&&<> <span className="chip">나</span></>}<b className="num">{fmt(r.total)} P</b>{r.rank===1&&<span className="chip hot">🍌 바나나우유</span>}</li>)}</ol></div>}
+     <ol>{lastWeek.top.map(r=><li key={r.rank}><span>{['🥇','🥈','🥉'][r.rank-1]??`${r.rank}위`}</span>{r.nickname}{r.bot&&<> <span className="chip">AI</span></>}{r.me&&<> <span className="chip">나</span></>}<b className="num">{fmt(r.total)} P</b>{(r.prize??r.rank===1)&&<span className="chip hot">🍌 바나나우유</span>}</li>)}</ol></div>}
     <div className="panel table-wrap"><table><thead><tr><th>순위</th><th>투자자</th><th>총 자산</th><th>수익률</th></tr></thead><tbody>
     {!ranking?<tr><td colSpan={4} className="empty">불러오는 중…</td></tr>:!ranking.length?<tr><td colSpan={4} className="empty">이번 주 순위가 아직 없어요. 랭킹 등록을 누르면 올라가요.</td></tr>:
-    ranking.map(r=><tr key={r.rank}><td className="num">{r.rank}</td><td>{r.nickname}{r.me&&<> <span className="chip">나</span></>}</td><td className="num">{fmt(r.total)} P</td><td className={`num ${tone(r.pnl)}`}>{signed(r.pnl/START_CASH*100)}</td></tr>)}
+    ranking.map(r=><tr key={r.rank}><td className="num">{r.rank}</td><td>{r.nickname}{r.bot&&<> <span className="chip">AI</span></>}{r.me&&<> <span className="chip">나</span></>}</td><td className="num">{fmt(r.total)} P</td><td className={`num ${tone(r.pnl)}`}>{signed(r.pnl/START_CASH*100)}</td></tr>)}
    </tbody></table></div></section>}
 
    {view==='listing'&&<section>
@@ -287,8 +341,8 @@ export default function Exchange(){
       {reqMsg&&<div className={`msg ${reqMsg.ok?'ok':'err'}`} role="status">{reqMsg.t}</div>}
      </div>
      <div className="panel howto"><h2>시세는 이렇게 정해져요</h2><ol>
-      <li>매일 오전 9시쯤 Claude가 기사, 밈 정리 사이트, 숏폼 소식을 검색해요.</li>
-      <li>밈마다 화제성 점수(1~100)를 매기고, 점수 × 100이 그날 가격이에요. 하루 변동은 ±30%까지만.</li>
+      <li>하루 3번(오전 9시·오후 3시·밤 9시쯤) Claude가 기사, 밈 정리 사이트, 숏폼 소식을 검색해요.</li>
+      <li>밈마다 화제성 점수(1~100)를 매기고, 점수 × 100이 가격이에요. 한 번에 ±15%까지만 움직여요.</li>
       <li>새로 뜨는 밈은 Claude가 찾아 상장하고, 유저가 신청한 밈은 운영자가 확인해서 상장하거나 반려해요.</li>
       <li>한동안 아무도 안 쓰는 밈은 상장폐지돼요. 보유 중이면 매도만 할 수 있어요.</li></ol>
       <p>포인트는 게임용이고 현금 가치가 없어요.</p></div>
@@ -302,7 +356,7 @@ export default function Exchange(){
 
    {view==='admin'&&admin&&session&&<AdminPanel api={api} onListed={loadMarket}/>}
 
-   <footer><span>{state?.dataDate?`시세 기준일 ${state.dataDate} · ${live.length}개 상장${state.note?` · ${state.note}`:''}`:'시세 기준일 —'}</span><span>오르면 빨강, 내리면 파랑 · 가격 단위 P(포인트)</span></footer>
+   <footer><span>{state?.dataDate?`시세 업데이트 ${slotLabel(state.dataDate)} · 하루 3번 · ${live.length}개 상장${state.note?` · ${state.note}`:''}`:'시세 기준일 —'}</span><span>오르면 빨강, 내리면 파랑 · 가격 단위 P(포인트)</span></footer>
   </div>
   {loginOpen&&<LoginModal onClose={()=>setLoginOpen(false)}/>}
  </>;

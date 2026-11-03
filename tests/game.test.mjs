@@ -37,19 +37,19 @@ test('first finder gets 3 shares at the listing price, once, as a reward not pro
 
 const day='2026-10-27';
 test('report is applied under game limits, not taken at face value',()=>{
- const memes=[meme(),meme({id:'old',name:'냐냐냥',keywords:[],score:9,price:900,prev:900,misses:6})];
+ const memes=[meme(),meme({id:'old',name:'냐냐냥',keywords:[],score:9,price:900,prev:900,misses:20})];
  const report=parseReport(`조사 끝 <result>${JSON.stringify({
   updates:[{id:'cat',score:100,why:'더 퍼짐',evidence:true,sources:[{t:'ok',u:'https://a.example/x'},{t:'bad',u:'javascript:alert(1)'}]}],
   new:[{id:'new-one',name:'새 밈',emoji:'🆕',category:'없는분류',desc:'설명',keywords:['새밈'],score:99,why:'신규 상장.'},{id:'Bad Id',name:'x'},{id:'dup',name:'박수 치는 고양이'}],
   requests:[],note:'오늘 요약'})}</result>`);
  const {memes:out,added,log}=applyReport(memes,[],report,day);
  const cat=out.find(m=>m.id==='cat');
- assert.equal(cat.score,100,'proposal 100 is within +30% of 78 (101.4) and the 100 ceiling');
+ assert.equal(cat.score,90,'proposal 100 is capped at +15% of 78 per update (89.7 → 90)');
  assert.equal(cat.prev,7800);assert.equal(cat.price,cat.score*100);
  assert.deepEqual(cat.history.map(h=>h.d),['2026-10-26',day]);
  assert.deepEqual(cat.sources,[{t:'ok',u:'https://a.example/x'}],'only https sources survive');
  const old=out.find(m=>m.id==='old');
- assert.equal(old.misses,7);assert.equal(old.status,'delisted','no evidence for a week + low score → delisted');
+ assert.equal(old.misses,21);assert.equal(old.status,'delisted','no evidence for a week of updates (21) + low score → delisted');
  assert.deepEqual(added.map(m=>[m.id,m.score,m.category]),[['new-one',85,'트렌드']],'bad ids and duplicate names are dropped; score clamped');
  assert.ok(log.some(l=>l.includes('상장폐지')));
 });
@@ -107,4 +107,56 @@ test('rollover: same week untouched, new week restarts, missing stamp joins this
  assert.equal(rollover({...a,ranked:true},[],t+7*864e5).account.ranked,true,'registration carries over');
  const {week,...noStamp}=a;
  assert.deepEqual([rollover(noStamp,[],t).reason,rollover(noStamp,[],t).account.week,rollover(noStamp,[],t).account.cash],[null,week,10_000]);
+});
+
+test('three market updates a day; each update compares with the one before',async()=>{
+ const {slotOf,slotKey}=await import('../lib/game.ts');
+ assert.equal(slotOf(Date.parse('2026-11-03T23:48:00Z')),0,'08:48 KST morning');
+ assert.equal(slotOf(Date.parse('2026-11-04T05:48:00Z')),1,'14:48 KST afternoon');
+ assert.equal(slotOf(Date.parse('2026-11-04T11:48:00Z')),2,'20:48 KST evening');
+ assert.equal(slotKey(Date.parse('2026-11-04T11:48:00Z')),'2026-11-04#2');
+ assert.ok('2026-11-01#2'<'2026-11-02','Sunday evening key sorts before Monday (weekly freeze still works)');
+ const m=meme({price:6000,prev:5000,score:60});
+ const r=(over)=>applyReport([m],[],{updates:[{id:'cat',score:66,why:'',evidence:true}],new:[],requests:[],note:''},'2026-10-27',over).memes[0];
+ assert.deepEqual([r(false).prev,r(false).price],[6000,6600],'new update: previous price becomes the reference');
+ assert.equal(r(true).prev,5000,'re-running the same update keeps the reference');
+});
+
+test('weekly pick: biggest riser Mon→Sun wins, bonus lands in the next week',async()=>{
+ const {applyPick,weeklyGains,weeklyWinners,PICK_BONUS}=await import('../lib/game.ts');
+ const mon=Date.parse('2026-10-26T01:00:00Z'),thu=Date.parse('2026-10-29T16:00:00Z'),nextMon=Date.parse('2026-11-02T01:00:00Z');
+ const a=meme({id:'a',history:[{d:'2026-10-25',p:5000},{d:'2026-10-28',p:6000},{d:'2026-11-01',p:7500}],price:7500});
+ const b=meme({id:'b',history:[{d:'2026-10-25',p:5000},{d:'2026-11-01',p:5500},{d:'2026-11-02',p:9000}],price:9000});
+ const late=meme({id:'late',history:[{d:'2026-10-30',p:4000},{d:'2026-11-01',p:4400}],price:4400});
+ const g=Object.fromEntries(weeklyGains([a,b,late],'2026-10-26').map(x=>[x.id,Math.round(x.pct)]));
+ assert.deepEqual(g,{a:50,b:10,late:10},"Monday's price after the week is ignored; mid-week listings start at their first price");
+ assert.deepEqual(weeklyWinners([a,b],'2026-10-26'),['a']);
+ const acc=applyPick(freshAccount(mon),a,mon);
+ assert.deepEqual([acc.pick.week,acc.pick.memeId],['2026-10-26','a']);
+ assert.throws(()=>applyPick(acc,b,thu),GameError,'closed after Wednesday');
+ assert.throws(()=>applyPick(acc,meme({status:'delisted'}),mon),GameError);
+ const next=rollover(acc,[a,b],nextMon).account;
+ assert.deepEqual([next.pickResult.hit,next.cash,next.rewardTotal],[true,START_CASH+PICK_BONUS,PICK_BONUS]);
+ const miss=rollover(applyPick(freshAccount(mon),b,mon),[a,b],nextMon).account;
+ assert.deepEqual([miss.pickResult.hit,miss.cash],[false,START_CASH]);
+});
+
+test('AI competitors: play by the same rules, restart weekly, pick and trade',async()=>{
+ const {stepBots,botMove}=await import('../lib/server/bots.ts');
+ const mon=Date.parse('2026-10-26T00:00:00Z');
+ const memes=[meme({id:'up',price:6000,prev:5000,score:60}),meme({id:'down',price:4000,prev:5000,score:40}),meme({id:'top',price:9000,prev:9000,score:90})];
+ const s=stepBots(null,memes,'2026-10-26#0',mon);
+ assert.deepEqual(s.bots.map(b=>b.id),['cheetah','raccoon','panda']);
+ const [c,r,p]=s.bots.map(b=>b.account);
+ assert.ok(c.holdings.up&&!c.holdings.down,'cheetah chases the riser');
+ assert.ok(r.holdings.down&&!r.holdings.up,'raccoon buys the dip');
+ assert.ok(Object.keys(p.holdings).length>=2&&Object.keys(p.holdings).every(id=>['top','up','down'].includes(id)),'panda spreads cash over the top 3 by score');
+ assert.ok(s.bots.every(b=>b.account.ranked&&b.account.streak===1&&b.account.pick?.week==='2026-10-26'),'ranked, attended, picked');
+ for(const a of [c,r,p])assert.ok(a.cash>=0);
+ // cheetah sells when its meme falls
+ const fell=memes.map(m=>m.id==='up'?{...m,prev:6000,price:5000}:m);
+ assert.ok(!botMove({id:'cheetah'},c,fell,'k2',mon).holdings.up);
+ // next Monday: everyone back to 10,000 P + attendance
+ const later=stepBots(s,memes.map(m=>({...m,prev:m.price})),'2026-11-02#0',mon+7*864e5);
+ assert.ok(later.bots.every(b=>b.account.week==='2026-11-02'&&b.account.lastWeek?.week==='2026-10-26'));
 });

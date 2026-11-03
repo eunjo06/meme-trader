@@ -11,6 +11,16 @@ export const DISCOVERY_SHARES = 3;
 export const MAX_TRADES_KEPT = 200;
 export const CATEGORIES = ['유행어', '챌린지', '짤·영상', '캐릭터', 'AI', '화법', '트렌드', '패러디'] as const;
 
+/** Market updates per day (KST): around 09:00, 15:00 and 21:00. Slot n covers [SLOT_HOURS[n], next). */
+export const SLOT_HOURS = [0, 14, 20] as const;
+export const slotOf = (now = Date.now()) => { const h = new Date(now + 9 * 3600e3).getUTCHours(); return h >= SLOT_HOURS[2] ? 2 : h >= SLOT_HOURS[1] ? 1 : 0; };
+/** Key of one market update, e.g. 2026-11-04#1. Compares as a string after the plain day. */
+export const slotKey = (now = Date.now()) => `${koreaDay(now)}#${slotOf(now)}`;
+/** Bonus for guessing the week's top-rising meme; paid at the start of the next week. */
+export const PICK_BONUS = 3_000;
+/** Picks can be made or changed until Wednesday 24:00 KST. */
+export const PICK_OPEN_DAYS = 3;
+
 export type Source = { t: string; u: string };
 export type PricePoint = { d: string; p: number };
 export type Meme = {
@@ -29,7 +39,12 @@ export type Account = {
   /** Opted into the ranking with the 랭킹 등록 button. Kept across weeks. Missing on older accounts: those that traded count as registered. */
   ranked?: boolean;
   lastWeek?: WeekScore;
+  /** This week's guess for the meme that rises most (주간 픽 미니게임). */
+  pick?: { week: string; memeId: string; at: number };
+  /** Outcome of last week's guess, settled on the weekly restart. */
+  pickResult?: PickResult;
 };
+export type PickResult = { week: string; memeId: string; winners: string[]; hit: boolean; bonus: number };
 export type WeekScore = { week: string; total: number; pnl: number; traded: boolean; ranked?: boolean };
 export type ListingRequest = { id: string; name: string; status: 'pending' | 'listed' | 'rejected'; note: string; createdAt: string; mine?: boolean };
 
@@ -131,7 +146,37 @@ export function applyAttendance(account: Account, now = Date.now()) {
  * Every Monday 00:00 KST everyone restarts at START_CASH; the attendance streak carries over.
  * Old-economy accounts restart too. Accounts without a week stamp belong to the current week.
  */
-export function rollover(account: Account, memes: Pick<Meme, 'id' | 'price'>[], now = Date.now()): { account: Account; reason: 'econ' | 'week' | null } {
+export const pickClosesAt = (now = Date.now()) => weekStartAt(now) + PICK_OPEN_DAYS * 86400e3;
+const addDay = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86400e3).toISOString().slice(0, 10);
+
+/**
+ * How much each meme rose in the week starting `week` (Monday, YYYY-MM-DD).
+ * Start = last price before Monday (Sunday close), or the first price of the week for memes listed mid-week.
+ * End = last price up to Sunday; for the running week that is today's price.
+ */
+export function weeklyGains(memes: (Pick<Meme, 'id' | 'price'> & { history?: PricePoint[] })[], week: string) {
+  const end = addDay(week, 6);
+  return memes.flatMap((m) => {
+    const h = m.history ?? [];
+    const before = h.filter((p) => p.d < week).at(-1), inWeek = h.filter((p) => p.d >= week && p.d <= end);
+    const start = before ?? inWeek[0], last = inWeek.at(-1);
+    if (!start || !last || !start.p) return [];
+    return [{ id: m.id, start: start.p, end: last.p, pct: ((last.p - start.p) / start.p) * 100 }];
+  }).sort((a, b) => b.pct - a.pct);
+}
+/** Meme ids that rose the most in `week` (ties all win). Empty when nothing rose. */
+export function weeklyWinners(memes: (Pick<Meme, 'id' | 'price'> & { history?: PricePoint[] })[], week: string) {
+  const g = weeklyGains(memes, week), top = g[0];
+  if (!top || top.pct <= 0) return [];
+  return g.filter((x) => Math.abs(x.pct - top.pct) < 1e-9).map((x) => x.id);
+}
+export function applyPick(account: Account, meme: Pick<Meme, 'id' | 'status'>, now = Date.now()) {
+  if (now >= pickClosesAt(now)) throw new GameError('이번 주 픽은 수요일 밤 12시에 마감됐어요. 다음 주 월요일에 다시 열려요.');
+  if (meme.status !== 'listed') throw new GameError('상장된 밈만 고를 수 있어요.');
+  return { ...structuredClone(account), pick: { week: weekOf(now), memeId: meme.id, at: now } };
+}
+
+export function rollover(account: Account, memes: (Pick<Meme, 'id' | 'price'> & { history?: PricePoint[] })[], now = Date.now()): { account: Account; reason: 'econ' | 'week' | null } {
   const week = weekOf(now);
   if (needsRestart(account)) return { account: freshAccount(now), reason: 'econ' };
   if (!account.week) return { account: { ...structuredClone(account), week }, reason: null };
@@ -140,5 +185,10 @@ export function rollover(account: Account, memes: Pick<Meme, 'id' | 'price'>[], 
   const next = freshAccount(now);
   next.attendDay = account.attendDay ?? ''; next.streak = account.streak ?? 0; next.ranked = isRanked(account);
   next.lastWeek = { week: account.week, total, pnl, traded: account.trades.length > 0, ranked: isRanked(account) };
+  if (account.pick?.week === account.week) {
+    const winners = weeklyWinners(memes, account.week), hit = winners.includes(account.pick.memeId), bonus = hit ? PICK_BONUS : 0;
+    next.pickResult = { week: account.week, memeId: account.pick.memeId, winners, hit, bonus };
+    if (bonus) { next.cash += bonus; next.rewardTotal = bonus; }
+  }
   return { account: next, reason: 'week' };
 }

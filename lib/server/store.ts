@@ -2,13 +2,14 @@
 import {createClient,type SupabaseClient} from '@supabase/supabase-js';
 import {norm,type Account,type ListingRequest,type Meme} from '../game';
 import {SEED_MEMES} from './seed';
+import type {BotState} from './bots';
 
 export type MarketState={dataDate:string;note:string;updatedAt:string;log:string[]};
 export type AccountRow={userId:string;nickname:string;data:Account;version:number};
 export type RequestRow=ListingRequest&{userId:string|null;nameKey:string};
 export type AuthUser={id:string;email:string|null;nickname:string};
 /** Frozen final standings of a finished week (Sunday closing prices). */
-export type WeekResult={week:string;savedAt:string;rows:{rank:number;userId:string;nickname:string;total:number;pnl:number}[]};
+export type WeekResult={week:string;savedAt:string;rows:{rank:number;userId:string;nickname:string;total:number;pnl:number;bot?:boolean}[]};
 
 export interface Store{
  listMemes():Promise<Meme[]>;
@@ -27,6 +28,8 @@ export interface Store{
  verifyToken(token:string):Promise<AuthUser|null>;
  getWeekResult(week:string):Promise<WeekResult|null>;
  setWeekResult(r:WeekResult):Promise<void>;
+ getBots():Promise<BotState|null>;
+ setBots(s:BotState):Promise<void>;
 }
 export class StoreUnavailableError extends Error{
  constructor(){super('서버 저장소(Supabase)가 아직 연결되지 않았어요.');this.name='StoreUnavailableError';}
@@ -71,6 +74,10 @@ class SupabaseStore implements Store{
  async getWeekResult(week:string){const {data,error}=await this.db.from('meme_state').select('log,updated_at').eq('id',`week:${week}`).maybeSingle();must(error,'week result');
   return data?{week,savedAt:data.updated_at,rows:(data.log??[]) as WeekResult['rows']}:null;}
  async setWeekResult(r:WeekResult){const {error}=await this.db.from('meme_state').upsert({id:`week:${r.week}`,data_date:r.week,note:'weekly result',log:r.rows,updated_at:r.savedAt},{onConflict:'id',ignoreDuplicates:true});must(error,'set week result');}
+ // AI competitors live in meme_state row 'bots' (state in the log column).
+ async getBots(){const {data,error}=await this.db.from('meme_state').select('log').eq('id','bots').maybeSingle();must(error,'bots');
+  const v=data?.log as BotState|null|undefined;return v&&Array.isArray(v.bots)?v:null;}
+ async setBots(b:BotState){const {error}=await this.db.from('meme_state').upsert({id:'bots',data_date:'',note:'ai competitors',log:b,updated_at:new Date().toISOString()});must(error,'set bots');}
  async verifyToken(token:string){
   const {data,error}=await this.db.auth.getUser(token);
   if(error||!data.user)return null;
@@ -101,6 +108,9 @@ export class MemoryStore implements Store{
  weeks=new Map<string,WeekResult>();
  async getWeekResult(week:string){const r=this.weeks.get(week);return r?structuredClone(r):null;}
  async setWeekResult(r:WeekResult){if(!this.weeks.has(r.week))this.weeks.set(r.week,structuredClone(r));}
+ bots:BotState|null=null;
+ async getBots(){return this.bots?structuredClone(this.bots):null;}
+ async setBots(b:BotState){this.bots=structuredClone(b);}
 }
 
 type Holder={__memeStore?:Store};
