@@ -52,11 +52,11 @@ ${reqs||'(없음)'}
 /** Claude with server-side web search. Streams so a long research turn isn't cut off by HTTP timeouts. */
 export const askClaude:Ask=async(prompt)=>{
  const client=new Anthropic({apiKey:process.env.ANTHROPIC_API_KEY});
- const model=process.env.ANTHROPIC_MODEL?.trim()||'claude-sonnet-5-5';
+ const model=process.env.ANTHROPIC_MODEL?.trim()||'claude-haiku-5-5';
  const messages:Anthropic.MessageParam[]=[{role:'user',content:prompt}];
  for(let turn=0;turn<4;turn++){
   const msg=await client.messages.stream({model,max_tokens:16000,messages,
-   tools:[{type:'web_search_20250305',name:'web_search',max_uses:12,user_location:{type:'approximate',country:'KR',timezone:'Asia/Seoul'}}]}).finalMessage();
+   tools:[{type:'web_search_20250305',name:'web_search',max_uses:5,user_location:{type:'approximate',country:'KR',timezone:'Asia/Seoul'}}]}).finalMessage();
   if(msg.stop_reason==='pause_turn'){messages.push({role:'assistant',content:msg.content});continue;}
   return msg.content.flatMap(b=>b.type==='text'?[b.text]:[]).join('');
  }
