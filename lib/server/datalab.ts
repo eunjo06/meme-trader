@@ -3,7 +3,6 @@
 import {koreaDay,type Meme} from '../game';
 import type {Report} from './research';
 
-const URL='https://openapi.naver.com/v1/datalab/search';
 const GROUPS_PER_CALL=5,RECENT_DAYS=3,WINDOW_DAYS=10;
 
 export type Trend={recent:number;prev:number};
@@ -12,14 +11,30 @@ type Fetch=typeof fetch;
 export const datalabEnabled=()=>!!(process.env.NAVER_CLIENT_ID?.trim()&&process.env.NAVER_CLIENT_SECRET?.trim());
 
 type DatalabResult={results?:Array<{title:string;data:Array<{period:string;ratio:number}>}>};
+/** Naver has two doors for the same data: the old Developers Center (keys issued before 2026-07-31, valid until 2027-06-30)
+ *  and NAVER API HUB on NAVER Cloud (newer keys). Same body and response, different host and header names.
+ *  We try the last door that worked first and fall back to the other on an auth error. */
+const DOORS=[
+ {name:'개발자센터',url:'https://openapi.naver.com/v1/datalab/search',id:'X-Naver-Client-Id',secret:'X-Naver-Client-Secret'},
+ {name:'API HUB',url:'https://naverapihub.apigw.ntruss.com/search-trend/v1/search',id:'X-NCP-APIGW-API-KEY-ID',secret:'X-NCP-APIGW-API-KEY'},
+] as const;
+const doorHolder=globalThis as {__datalabDoor?:number};
+
 /** One DataLab call. Retries once on rate limits / server errors, which Naver returns now and then. */
 export async function callDatalab(body:unknown,fetchImpl:Fetch=fetch):Promise<DatalabResult>{
- for(let attempt=0;;attempt++){
-  const res=await fetchImpl(URL,{method:'POST',headers:{'X-Naver-Client-Id':process.env.NAVER_CLIENT_ID!.trim(),'X-Naver-Client-Secret':process.env.NAVER_CLIENT_SECRET!.trim(),'Content-Type':'application/json'},body:JSON.stringify(body)});
-  if(res.ok)return await res.json() as DatalabResult;
-  if(attempt===0&&(res.status===429||res.status>=500)){await new Promise(r=>setTimeout(r,1500));continue;}
-  throw new Error(`데이터랩 ${res.status}: ${(await res.text()).slice(0,200)}`);
+ const first=doorHolder.__datalabDoor??0,errors:string[]=[];
+ for(const i of [first,1-first]){
+  const door=DOORS[i];
+  for(let attempt=0;;attempt++){
+   const res=await fetchImpl(door.url,{method:'POST',headers:{[door.id]:process.env.NAVER_CLIENT_ID!.trim(),[door.secret]:process.env.NAVER_CLIENT_SECRET!.trim(),'Content-Type':'application/json'},body:JSON.stringify(body)});
+   if(res.ok){doorHolder.__datalabDoor=i;return await res.json() as DatalabResult;}
+   if(attempt===0&&(res.status===429||res.status>=500)){await new Promise(r=>setTimeout(r,1500));continue;}
+   const msg=`${door.name} ${res.status}: ${(await res.text()).slice(0,160)}`;
+   if(res.status===401||res.status===403){errors.push(msg);break;}
+   throw new Error(`데이터랩 ${msg}`);
+  }
  }
+ throw new Error(`데이터랩 인증 실패 — ${errors.join(' / ')}`);
 }
 
 /** Tiny live check for the health page: is the key valid and does it have DataLab access? */
@@ -27,7 +42,7 @@ export async function checkDatalab(now=Date.now(),fetchImpl:Fetch=fetch){
  if(!datalabEnabled())return '키 없음 (NAVER_CLIENT_ID / NAVER_CLIENT_SECRET)';
  try{
   const j=await callDatalab({startDate:koreaDay(now-3*86400e3),endDate:koreaDay(now-86400e3),timeUnit:'date',keywordGroups:[{groupName:'밈',keywords:['밈']}]},fetchImpl);
-  return j.results?.length?'정상':'응답은 왔지만 데이터가 비어 있어요';
+  return j.results?.length?`정상 (${DOORS[doorHolder.__datalabDoor??0].name})`:'응답은 왔지만 데이터가 비어 있어요';
  }catch(e){return (e as Error).message;}
 }
 

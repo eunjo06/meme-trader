@@ -184,3 +184,17 @@ test('naver datalab: search volume moves the price, per meme against its own pas
  assert.equal(out.find(m=>m.id==='quiet').score,45,'no searches at all → counts as a miss');
  delete process.env.NAVER_CLIENT_ID;delete process.env.NAVER_CLIENT_SECRET;
 });
+
+test('naver datalab: falls back to API HUB when the old door rejects the key',async()=>{
+ const {callDatalab}=await import('../lib/server/datalab.ts');
+ process.env.NAVER_CLIENT_ID='id';process.env.NAVER_CLIENT_SECRET='secret';delete globalThis.__datalabDoor;
+ const urls=[];
+ const fakeFetch=async(url,init)=>{urls.push(url);
+  if(url.includes('openapi.naver.com'))return {ok:false,status:401,text:async()=>'auth failed'};
+  assert.equal(init.headers['X-NCP-APIGW-API-KEY-ID'],'id');
+  return {ok:true,json:async()=>({results:[{title:'a',data:[]}]})};};
+ assert.equal((await callDatalab({},fakeFetch)).results.length,1);
+ await callDatalab({},fakeFetch);
+ assert.equal(urls.length,3,'second call goes straight to the door that worked');
+ delete process.env.NAVER_CLIENT_ID;delete process.env.NAVER_CLIENT_SECRET;delete globalThis.__datalabDoor;
+});
