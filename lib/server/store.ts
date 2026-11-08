@@ -30,6 +30,9 @@ export interface Store{
  setWeekResult(r:WeekResult):Promise<void>;
  getBots():Promise<BotState|null>;
  setBots(s:BotState):Promise<void>;
+ /** Small operational notes (e.g. the last failed update) kept next to the market state. */
+ getMeta<T>(id:string):Promise<T|null>;
+ setMeta(id:string,value:unknown):Promise<void>;
 }
 export class StoreUnavailableError extends Error{
  constructor(){super('서버 저장소(Supabase)가 아직 연결되지 않았어요.');this.name='StoreUnavailableError';}
@@ -77,6 +80,8 @@ class SupabaseStore implements Store{
  // AI competitors live in meme_state row 'bots' (state in the log column).
  async getBots(){const {data,error}=await this.db.from('meme_state').select('log').eq('id','bots').maybeSingle();must(error,'bots');
   const v=data?.log as BotState|null|undefined;return v&&Array.isArray(v.bots)?v:null;}
+ async getMeta<T>(id:string){const {data,error}=await this.db.from('meme_state').select('log').eq('id',`meta:${id}`).maybeSingle();must(error,'meta');return (data?.log as T)??null;}
+ async setMeta(id:string,value:unknown){const {error}=await this.db.from('meme_state').upsert({id:`meta:${id}`,data_date:'',note:'meta',log:value,updated_at:new Date().toISOString()});must(error,'set meta');}
  async setBots(b:BotState){const {error}=await this.db.from('meme_state').upsert({id:'bots',data_date:'',note:'ai competitors',log:b,updated_at:new Date().toISOString()});must(error,'set bots');}
  async verifyToken(token:string){
   const {data,error}=await this.db.auth.getUser(token);
@@ -111,6 +116,9 @@ export class MemoryStore implements Store{
  bots:BotState|null=null;
  async getBots(){return this.bots?structuredClone(this.bots):null;}
  async setBots(b:BotState){this.bots=structuredClone(b);}
+ meta=new Map<string,unknown>();
+ async getMeta<T>(id:string){return (this.meta.has(id)?structuredClone(this.meta.get(id)):null) as T|null;}
+ async setMeta(id:string,value:unknown){this.meta.set(id,structuredClone(value));}
 }
 
 type Holder={__memeStore?:Store};

@@ -9,5 +9,10 @@ export async function GET(request:Request){
  if(!process.env.ANTHROPIC_API_KEY)return json({error:'ANTHROPIC_API_KEY가 없어요.'},503);
  const force=new URL(request.url).searchParams.get('force')==='1';
  try{const r=await runDaily(getStore(),{force});console.log('[daily]',r.log.join(' | '));return json(r);}
- catch(e){console.error('[daily] failed',e);return json({error:(e as Error).message},500);}
+ catch(e){
+  console.error('[daily] failed',e);
+  // Free-plan logs vanish within an hour, so keep the last failure where /api/health can show it.
+  await getStore().setMeta('daily_error',{at:new Date().toISOString(),message:(e as Error).message.slice(0,500)}).catch(()=>{});
+  return json({error:(e as Error).message},500);
+ }
 }

@@ -155,7 +155,11 @@ export async function runDaily(store:Store,{ask=askClaude,now=Date.now(),force=f
  // User listing requests are approved by hand in the admin tab (lib/server/admin.ts), so the daily job leaves them pending.
  const pending:RequestRow[]=[];
  const batch=checkBatch(memes,now);
- let report=parseReport(await ask(buildPrompt(memes,pending,day,slot,batch)));
+ const prompt=buildPrompt(memes,pending,day,slot,batch);
+ // The research call sometimes fails (API hiccup, cut-off or malformed JSON). One retry fixes most of those.
+ let report:Report;
+ try{report=parseReport(await ask(prompt));}
+ catch(e){console.error('[daily] research retry',e);report=parseReport(await ask(prompt));}
  const checked=new Set(batch.map(m=>m.id)),pre:string[]=[];
  // Real search volume, once a day (DataLab data is daily). The other two updates rely on the web check.
  if(slot===0&&datalabEnabled()){

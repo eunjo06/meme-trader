@@ -11,6 +11,26 @@ type Fetch=typeof fetch;
 
 export const datalabEnabled=()=>!!(process.env.NAVER_CLIENT_ID?.trim()&&process.env.NAVER_CLIENT_SECRET?.trim());
 
+type DatalabResult={results?:Array<{title:string;data:Array<{period:string;ratio:number}>}>};
+/** One DataLab call. Retries once on rate limits / server errors, which Naver returns now and then. */
+export async function callDatalab(body:unknown,fetchImpl:Fetch=fetch):Promise<DatalabResult>{
+ for(let attempt=0;;attempt++){
+  const res=await fetchImpl(URL,{method:'POST',headers:{'X-Naver-Client-Id':process.env.NAVER_CLIENT_ID!.trim(),'X-Naver-Client-Secret':process.env.NAVER_CLIENT_SECRET!.trim(),'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(res.ok)return await res.json() as DatalabResult;
+  if(attempt===0&&(res.status===429||res.status>=500)){await new Promise(r=>setTimeout(r,1500));continue;}
+  throw new Error(`데이터랩 ${res.status}: ${(await res.text()).slice(0,200)}`);
+ }
+}
+
+/** Tiny live check for the health page: is the key valid and does it have DataLab access? */
+export async function checkDatalab(now=Date.now(),fetchImpl:Fetch=fetch){
+ if(!datalabEnabled())return '키 없음 (NAVER_CLIENT_ID / NAVER_CLIENT_SECRET)';
+ try{
+  const j=await callDatalab({startDate:koreaDay(now-3*86400e3),endDate:koreaDay(now-86400e3),timeUnit:'date',keywordGroups:[{groupName:'밈',keywords:['밈']}]},fetchImpl);
+  return j.results?.length?'정상':'응답은 왔지만 데이터가 비어 있어요';
+ }catch(e){return (e as Error).message;}
+}
+
 const mean=(xs:number[])=>xs.length?xs.reduce((a,b)=>a+b,0)/xs.length:0;
 
 /** Daily search ratios for each listed meme over the last WINDOW_DAYS full days (today is partial, so it ends yesterday).
@@ -22,11 +42,8 @@ export async function fetchTrends(memes:Meme[],now=Date.now(),fetchImpl:Fetch=fe
  for(let i=0;i<listed.length;i+=GROUPS_PER_CALL){
   // Neighbours by score share a call, so one huge meme doesn't flatten the small ones to 0.
   const batch=listed.slice(i,i+GROUPS_PER_CALL);
-  const res=await fetchImpl(URL,{method:'POST',headers:{'X-Naver-Client-Id':process.env.NAVER_CLIENT_ID!.trim(),'X-Naver-Client-Secret':process.env.NAVER_CLIENT_SECRET!.trim(),'Content-Type':'application/json'},
-   body:JSON.stringify({startDate:start,endDate:end,timeUnit:'date',
-    keywordGroups:batch.map(m=>({groupName:m.id,keywords:[...new Set([m.name,...m.keywords])].slice(0,5)}))})});
-  if(!res.ok)throw new Error(`데이터랩 ${res.status}: ${(await res.text()).slice(0,200)}`);
-  const j=await res.json() as {results?:Array<{title:string;data:Array<{period:string;ratio:number}>}>};
+  const j=await callDatalab({startDate:start,endDate:end,timeUnit:'date',
+   keywordGroups:batch.map(m=>({groupName:m.id,keywords:[...new Set([m.name,...m.keywords])].slice(0,5)}))},fetchImpl);
   for(const r of j.results??[]){
    const byDay=new Map(r.data.map(p=>[p.period,p.ratio]));
    const days:number[]=[];
