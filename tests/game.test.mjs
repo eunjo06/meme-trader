@@ -162,3 +162,25 @@ test('AI competitors: play by the same rules, restart weekly, pick and trade',as
  const later=stepBots(s,memes.map(m=>({...m,prev:m.price})),'2026-11-02#0',mon+7*864e5);
  assert.ok(later.bots.every(b=>b.account.week==='2026-11-02'&&b.account.lastWeek?.week==='2026-10-26'));
 });
+
+test('naver datalab: search volume moves the price, per meme against its own past',async()=>{
+ const {fetchTrends,mergeTrends}=await import('../lib/server/datalab.ts');
+ process.env.NAVER_CLIENT_ID='id';process.env.NAVER_CLIENT_SECRET='secret';
+ const now=Date.parse('2026-11-09T00:00:00Z');
+ const days=[...Array(10)].map((_,i)=>new Date(now+9*3600e3-(10-i)*86400e3).toISOString().slice(0,10));
+ const series={cat:[10,10,10,10,10,10,10,20,20,20],quiet:[0,0,0,0,0,0,0,0,0,0]};
+ const calls=[];
+ const fakeFetch=async(url,init)=>{const b=JSON.parse(init.body);calls.push(b);
+  assert.equal(init.headers['X-Naver-Client-Id'],'id');assert.equal(b.endDate,days[9],'ends yesterday (today is partial)');
+  return {ok:true,json:async()=>({results:b.keywordGroups.map(g=>({title:g.groupName,data:days.map((d,i)=>({period:d,ratio:series[g.groupName][i]}))}))})};};
+ const memes=[meme(),meme({id:'quiet',name:'조용한 밈',keywords:[],score:50,price:5000,prev:5000})];
+ const trends=await fetchTrends(memes,now,fakeFetch);
+ assert.equal(calls.length,1);assert.deepEqual(trends.get('cat'),{recent:20,prev:10});
+ const {report,checked}=mergeTrends({updates:[{id:'cat',score:10,why:'AI 추측',evidence:false}],new:[],requests:[],note:''},memes,trends);
+ assert.deepEqual(checked.sort(),['cat','quiet']);
+ const out=applyReport(memes,[],report,'2026-11-09',false,new Set(checked)).memes;
+ assert.equal(out.find(m=>m.id==='cat').score,90,'search doubled → up, capped at +15% per update');
+ assert.match(out.find(m=>m.id==='cat').why,/100% 늘었어요/);
+ assert.equal(out.find(m=>m.id==='quiet').score,45,'no searches at all → counts as a miss');
+ delete process.env.NAVER_CLIENT_ID;delete process.env.NAVER_CLIENT_SECRET;
+});

@@ -2,6 +2,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import {CATEGORIES,DISCOVERY_SHARES,applyDiscoveryGift,rollover,findMeme,koreaDay,norm,priceFor,slotKey,slotOf,type Meme,type Source} from '../game';
 import {stepBots} from './bots';
+import {datalabEnabled,fetchTrends,mergeTrends} from './datalab';
 import type {RequestRow,Store} from './store';
 import {lastWeekResult} from './accounts';
 
@@ -154,8 +155,15 @@ export async function runDaily(store:Store,{ask=askClaude,now=Date.now(),force=f
  // User listing requests are approved by hand in the admin tab (lib/server/admin.ts), so the daily job leaves them pending.
  const pending:RequestRow[]=[];
  const batch=checkBatch(memes,now);
- const report=parseReport(await ask(buildPrompt(memes,pending,day,slot,batch)));
- const {memes:next,requestUpdates,log}=applyReport(memes,pending,report,day,state?.dataDate===key,new Set(batch.map(m=>m.id)));
+ let report=parseReport(await ask(buildPrompt(memes,pending,day,slot,batch)));
+ const checked=new Set(batch.map(m=>m.id)),pre:string[]=[];
+ // Real search volume, once a day (DataLab data is daily). The other two updates rely on the web check.
+ if(slot===0&&datalabEnabled()){
+  try{const r=mergeTrends(report,memes,await fetchTrends(memes,now));report=r.report;r.checked.forEach(id=>checked.add(id));pre.push(`네이버 검색량 반영 ${r.checked.length}개`);}
+  catch(e){console.error('[daily] datalab',e);pre.push('네이버 검색량을 못 가져와서 웹 조사만 반영');}
+ }
+ const {memes:next,requestUpdates,log}=applyReport(memes,pending,report,day,state?.dataDate===key,checked);
+ log.unshift(...pre);
  await store.saveMemes(next);
  // AI competitors move right after the new prices land.
  try{await store.setBots(stepBots(await store.getBots(),next,key,now));log.push('AI 경쟁자 3명 매매');}
