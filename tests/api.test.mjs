@@ -90,7 +90,8 @@ test('daily job: cron secret required, research applied, user requests left for 
  const memes=await store.listMemes();
  assert.equal(memes.length,28);
  assert.equal(memes.find(m=>m.id==='clapcat').price,8500);
- assert.equal(memes.find(m=>m.id==='bamti').score,56,'no report → small natural decline');
+ assert.equal(memes.find(m=>m.id==='bamti').score,58,'not searched this update → price held');
+ assert.match(prompt,/이번 확인 대상/);
  assert.equal((await store.listRequests(5))[0].status,'pending');
  assert.equal((await store.getState()).dataDate,'2026-10-27#0','09:00 KST is the morning update');
  assert.equal((await store.getBots()).bots.length,3,'AI competitors moved after the update');

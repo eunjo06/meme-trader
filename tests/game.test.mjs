@@ -37,19 +37,21 @@ test('first finder gets 3 shares at the listing price, once, as a reward not pro
 
 const day='2026-10-27';
 test('report is applied under game limits, not taken at face value',()=>{
- const memes=[meme(),meme({id:'old',name:'냐냐냥',keywords:[],score:9,price:900,prev:900,misses:20})];
+ const memes=[meme(),meme({id:'old',name:'냐냐냥',keywords:[],score:9,price:900,prev:900,misses:2}),meme({id:'quiet',name:'조용한 밈',keywords:[],score:50,price:5000,prev:5000})];
  const report=parseReport(`조사 끝 <result>${JSON.stringify({
-  updates:[{id:'cat',score:100,why:'더 퍼짐',evidence:true,sources:[{t:'ok',u:'https://a.example/x'},{t:'bad',u:'javascript:alert(1)'}]}],
+  updates:[{id:'old',score:6,why:'언급 없음',evidence:false},{id:'cat',score:100,why:'더 퍼짐',evidence:true,sources:[{t:'ok',u:'https://a.example/x'},{t:'bad',u:'javascript:alert(1)'}]}],
   new:[{id:'new-one',name:'새 밈',emoji:'🆕',category:'없는분류',desc:'설명',keywords:['새밈'],score:99,why:'신규 상장.'},{id:'Bad Id',name:'x'},{id:'dup',name:'박수 치는 고양이'}],
   requests:[],note:'오늘 요약'})}</result>`);
- const {memes:out,added,log}=applyReport(memes,[],report,day);
+ const {memes:out,added,log}=applyReport(memes,[],report,day,false,new Set(['old','quiet']));
  const cat=out.find(m=>m.id==='cat');
  assert.equal(cat.score,90,'proposal 100 is capped at +15% of 78 per update (89.7 → 90)');
  assert.equal(cat.prev,7800);assert.equal(cat.price,cat.score*100);
  assert.deepEqual(cat.history.map(h=>h.d),['2026-10-26',day]);
  assert.deepEqual(cat.sources,[{t:'ok',u:'https://a.example/x'}],'only https sources survive');
  const old=out.find(m=>m.id==='old');
- assert.equal(old.misses,21);assert.equal(old.status,'delisted','no evidence for a week of updates (21) + low score → delisted');
+ assert.equal(old.misses,3);assert.equal(old.status,'delisted','searched 3 times with nothing found + low score → delisted');
+ const quiet=out.find(m=>m.id==='quiet');
+ assert.equal(quiet.score,50,'a meme Claude did not report on keeps its price');assert.equal(quiet.misses,0);
  assert.deepEqual(added.map(m=>[m.id,m.score,m.category]),[['new-one',85,'트렌드']],'bad ids and duplicate names are dropped; score clamped');
  assert.ok(log.some(l=>l.includes('상장폐지')));
 });
