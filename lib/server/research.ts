@@ -1,5 +1,6 @@
 /** Daily market job: Claude searches the Korean web, then the server applies the game rules to what it reports. */
 import Anthropic from '@anthropic-ai/sdk';
+import {buildReport} from './report';
 import {CATEGORIES,DISCOVERY_SHARES,applyDiscoveryGift,rollover,findMeme,koreaDay,norm,priceFor,slotKey,slotOf,type Meme,type Source} from '../game';
 import {stepBots} from './bots';
 import {datalabEnabled,fetchTrends,mergeTrends} from './datalab';
@@ -166,7 +167,7 @@ export async function runDaily(store:Store,{ask=askClaude,now=Date.now(),force=f
   try{const r=mergeTrends(report,memes,await fetchTrends(memes,now));report=r.report;r.checked.forEach(id=>checked.add(id));pre.push(`네이버 검색량 반영 ${r.checked.length}개`);}
   catch(e){console.error('[daily] datalab',e);pre.push('네이버 검색량을 못 가져와서 웹 조사만 반영');}
  }
- const {memes:next,requestUpdates,log}=applyReport(memes,pending,report,day,state?.dataDate===key,checked);
+ const {memes:next,added,requestUpdates,log}=applyReport(memes,pending,report,day,state?.dataDate===key,checked);
  log.unshift(...pre);
  await store.saveMemes(next);
  // AI competitors move right after the new prices land.
@@ -180,6 +181,9 @@ export async function runDaily(store:Store,{ask=askClaude,now=Date.now(),force=f
  const top=[...next].filter(m=>m.status==='listed').sort((a,b)=>(b.price-b.prev)/b.prev-(a.price-a.prev)/a.prev)[0];
  const note=text(report.note,200)||`이번 최고 상승: ${top?.name??'-'}`;
  log.push(`밈 ${next.length}개 시세 반영, 상장 신청 ${requestUpdates.length}건 처리`);
+ // Trend report for this update (built from data we already have, no extra AI call). A failure here must not undo the prices.
+ try{await store.saveReport(buildReport({before:memes,after:next,added,key,day,slot,summary:note,now}));log.push('트렌드 리포트 저장');}
+ catch(e){console.error('[daily] report',e);}
  await store.setState({dataDate:key,note,updatedAt:new Date(now).toISOString(),log});
  return {skipped:false,log};
 }

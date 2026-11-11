@@ -95,6 +95,11 @@ test('daily job: cron secret required, research applied, user requests left for 
  assert.equal((await store.listRequests(5))[0].status,'pending');
  assert.equal((await store.getState()).dataDate,'2026-10-27#0','09:00 KST is the morning update');
  assert.equal((await store.getBots()).bots.length,3,'AI competitors moved after the update');
+ const [rep]=await store.listReports(5);
+ assert.equal(rep.key,'2026-10-27#0','a trend report is saved for every update');
+ assert.equal(rep.newListings.length,1);assert.equal(rep.risers[0].id,'clapcat');assert.ok(rep.risers[0].pct>0);
+ const api=await call((await import('../app/api/reports/route.ts')).GET,req('/api/reports?limit=1'));
+ assert.equal(api.body.reports[0].key,'2026-10-27#0');
  assert.equal((await runDaily(store,{ask:()=>{throw Error('should not run');},now})).skipped,true);
  setStoreForTesting(undefined);
 });

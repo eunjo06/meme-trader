@@ -3,6 +3,7 @@ import {createClient,type SupabaseClient} from '@supabase/supabase-js';
 import {norm,type Account,type ListingRequest,type Meme} from '../game';
 import {SEED_MEMES} from './seed';
 import type {BotState} from './bots';
+import type {MarketReport} from './report';
 
 export type MarketState={dataDate:string;note:string;updatedAt:string;log:string[]};
 export type AccountRow={userId:string;nickname:string;data:Account;version:number};
@@ -33,6 +34,9 @@ export interface Store{
  /** Small operational notes (e.g. the last failed update) kept next to the market state. */
  getMeta<T>(id:string):Promise<T|null>;
  setMeta(id:string,value:unknown):Promise<void>;
+ /** Trend reports, one per price update, newest first. */
+ saveReport(r:MarketReport):Promise<void>;
+ listReports(limit:number):Promise<MarketReport[]>;
 }
 export class StoreUnavailableError extends Error{
  constructor(){super('서버 저장소(Supabase)가 아직 연결되지 않았어요.');this.name='StoreUnavailableError';}
@@ -82,6 +86,10 @@ class SupabaseStore implements Store{
   const v=data?.log as BotState|null|undefined;return v&&Array.isArray(v.bots)?v:null;}
  async getMeta<T>(id:string){const {data,error}=await this.db.from('meme_state').select('log').eq('id',`meta:${id}`).maybeSingle();must(error,'meta');return (data?.log as T)??null;}
  async setMeta(id:string,value:unknown){const {error}=await this.db.from('meme_state').upsert({id:`meta:${id}`,data_date:'',note:'meta',log:value,updated_at:new Date().toISOString()});must(error,'set meta');}
+ // Trend reports live in meme_state rows 'report:<slot key>' (report in the log column).
+ async saveReport(r:MarketReport){const {error}=await this.db.from('meme_state').upsert({id:`report:${r.key}`,data_date:r.key,note:'trend report',log:r,updated_at:r.createdAt});must(error,'save report');}
+ async listReports(limit:number){const {data,error}=await this.db.from('meme_state').select('log').like('id','report:%').order('updated_at',{ascending:false}).limit(limit);must(error,'reports');
+  return (data??[]).map(d=>d.log as MarketReport).filter(r=>r&&typeof r.key==='string');}
  async setBots(b:BotState){const {error}=await this.db.from('meme_state').upsert({id:'bots',data_date:'',note:'ai competitors',log:b,updated_at:new Date().toISOString()});must(error,'set bots');}
  async verifyToken(token:string){
   const {data,error}=await this.db.auth.getUser(token);
@@ -119,6 +127,9 @@ export class MemoryStore implements Store{
  meta=new Map<string,unknown>();
  async getMeta<T>(id:string){return (this.meta.has(id)?structuredClone(this.meta.get(id)):null) as T|null;}
  async setMeta(id:string,value:unknown){this.meta.set(id,structuredClone(value));}
+ reports=new Map<string,MarketReport>();
+ async saveReport(r:MarketReport){this.reports.set(r.key,structuredClone(r));}
+ async listReports(limit:number){return [...this.reports.values()].sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).slice(0,limit).map(r=>structuredClone(r));}
 }
 
 type Holder={__memeStore?:Store};

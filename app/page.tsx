@@ -186,7 +186,7 @@ export default function Exchange(){
   <div className="tape" aria-hidden="true"><div className="tape-track">{tape.length?<>{tapeItems}{tapeItems}</>:<span className="tape-item">밈 거래소 · 시세 불러오는 중</span>}</div></div>
   <div className="wrap">
    <header className="top">
-    <div className="brand"><h1>밈 거래소</h1><p>요즘 뜨는 밈의 화제성이 곧 가격. 매주 월요일 {fmt(START_CASH)} P로 새 출발, 일요일 마감 1위는 바나나우유 🍌🥛</p></div>
+    <div className="brand"><h1>밈 거래소</h1><p>요즘 뜨는 밈의 화제성이 곧 가격. 매주 월요일 {fmt(START_CASH)} P로 새 출발, 일요일 마감 1위는 바나나우유 🍌🥛 · <a href="/report">📊 밈 트렌드 리포트</a></p></div>
     {session?<div style={{display:'grid',gap:8,justifyItems:'end'}}>
      <div className="me"><b>{nickname||'투자자'}</b><button className="linkish" onClick={renameMe}>닉네임 바꾸기</button><button className="linkish" onClick={()=>sb?.auth.signOut()}>로그아웃</button></div>
      <div className="wallet" aria-live="polite">

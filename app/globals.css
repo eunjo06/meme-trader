@@ -188,3 +188,23 @@ body{margin:0;-webkit-font-smoothing:antialiased}
 .last-week ol{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px}
 .last-week li{display:flex;align-items:center;gap:8px;font-size:14px;flex-wrap:wrap}
 .last-week li b{margin-left:auto}
+
+/* ---- 트렌드 리포트 (/report) ---- */
+.rp-wrap{padding-bottom:48px}
+.rp{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin:0 0 16px}
+.rp h2{font-family:var(--f-display);font-weight:400;font-size:26px;margin:0 0 6px}
+.rp h3{font-size:16px;margin:18px 0 8px}
+.rp ul{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.rp-summary{margin:0 0 10px;color:var(--ink)}
+.rp-stats{display:flex;flex-wrap:wrap;gap:12px;font-size:13px;color:var(--muted)}
+.rp-item{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--soft)}
+.rp-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px}
+.rp-name{font-weight:700}
+.rp-cat{font-size:12px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:0 8px}
+.rp-price{margin-left:auto;font-size:14px}
+.rp-why{margin:6px 0 0;font-size:14px;color:var(--muted)}
+.rp-src{display:inline-block;margin-top:4px;font-size:12px;color:var(--muted);text-decoration:underline;word-break:break-all}
+.rp-empty{color:var(--muted)}
+.rp-archive details{border-top:1px solid var(--line);padding:10px 0}
+.rp-archive summary{cursor:pointer;font-weight:700}
+.rp-archive .rp{margin-top:10px}
